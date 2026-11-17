@@ -16,6 +16,7 @@ import os
 import re
 import sys
 import time
+from pathlib import Path
 from collections.abc import Callable, Iterable, Mapping
 from typing import TextIO
 from urllib.parse import urlsplit
@@ -30,6 +31,78 @@ OPTIONAL_LINE_FIELDS = (
     ("checkpoint_rssi_dbm", "int", -200, 100),
     ("relay_hop_delay_ms", "int", 0, 300000),
 )
+BRIDGE_CONFIG_PATH = Path(__file__).resolve().parents[1] / "data" / "bridge.json"
+PORT_PATTERN = re.compile(r"(?:[Cc][Oo][Mm][0-9]+|/dev/tty[^\s]+)")
+
+
+def validate_port(port: object) -> str:
+    if not isinstance(port, str) or not PORT_PATTERN.fullmatch(port):
+        raise ValueError("port must look like COM<number> or /dev/tty*")
+    return port
+
+
+def validate_baud(baud: object) -> int:
+    if isinstance(baud, bool) or not isinstance(baud, int) or baud <= 0:
+        raise ValueError("baud must be a positive integer")
+    return baud
+
+
+def load_bridge_config(path: str | Path = BRIDGE_CONFIG_PATH) -> dict[str, object]:
+    """Read and strictly validate the optional local port configuration."""
+    config_path = Path(path)
+    if not config_path.exists():
+        return {}
+    try:
+        value = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ValueError("data/bridge.json is unreadable or contains invalid JSON") from exc
+    if not isinstance(value, dict):
+        raise ValueError("data/bridge.json must contain a JSON object")
+    allowed = {"port", "baud", "base_url"}
+    if set(value) - allowed:
+        raise ValueError("data/bridge.json contains unsupported keys")
+    if "port" in value:
+        value["port"] = validate_port(value["port"])
+    if "baud" in value:
+        value["baud"] = validate_baud(value["baud"])
+    if "base_url" in value:
+        if not isinstance(value["base_url"], str):
+            raise ValueError("base_url in data/bridge.json must be a string")
+        try:
+            validate_base_url(value["base_url"])
+        except ValueError as exc:
+            raise ValueError(f"invalid base_url in data/bridge.json: {exc}") from exc
+    return value
+
+
+def resolve_bridge_settings(
+    file_config: Mapping[str, object],
+    cli_port: str | None,
+    cli_baud: int | None,
+    cli_base_url: str | None,
+) -> tuple[str | None, int | None, str | None]:
+    port_value = cli_port if cli_port is not None else file_config.get("port")
+    baud_value = cli_baud if cli_baud is not None else file_config.get("baud")
+    base_url_value = cli_base_url if cli_base_url is not None else file_config.get("base_url")
+    port = validate_port(port_value) if port_value is not None else None
+    baud = validate_baud(baud_value) if baud_value is not None else None
+    if base_url_value is not None:
+        if not isinstance(base_url_value, str):
+            raise ValueError("base_url must be a string")
+        validate_base_url(base_url_value)
+    return port, baud, base_url_value  # type: ignore[return-value]
+
+
+def list_serial_ports() -> int:
+    """List locally discoverable serial devices; pyserial is optional."""
+    try:
+        from serial.tools import list_ports  # type: ignore[import-not-found]
+    except ImportError as exc:
+        raise RuntimeError("--list-ports requires pyserial; install it in the project environment first") from exc
+    for port in list_ports.comports():
+        description = (getattr(port, "description", None) or "No description").strip()
+        print(f"{port.device} - {description}")
+    return 0
 
 
 def _integer(value: str, label: str, low: int, high: int) -> int:
@@ -233,10 +306,20 @@ def _process_line(
         try:
             line = raw_line.decode("ascii")
         except UnicodeDecodeError:
-            print("rejected line: input is not ASCII", file=log, flush=True)
+            if raw_line.strip() and not raw_line.lstrip().startswith(b"#") and not raw_line.startswith(b"U,"):
+                print("ignored non-U line", file=log, flush=True)
+            else:
+                print("rejected line: input is not ASCII", file=log, flush=True)
             return
     else:
         line = raw_line
+
+    content = line.rstrip("\r\n")
+    if not content.strip() or content.lstrip().startswith("#"):
+        return
+    if not content.startswith("U,"):
+        print("ignored non-U line", file=log, flush=True)
+        return
 
     try:
         uplink = parse_uplink_line(line)
@@ -305,31 +388,58 @@ def _serial_lines(port: str, baud: int) -> tuple[Iterable[bytes], object]:
     except ImportError as exc:
         raise RuntimeError("--port requires pyserial; install it in the project environment first") from exc
     connection = serial.Serial(port=port, baudrate=baud, timeout=1)
-    return iter(connection.readline, b""), connection
+
+    def lines() -> Iterable[bytes]:
+        while True:
+            line = connection.readline()
+            if line:
+                yield line
+
+    return lines(), connection
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Local-only Trailwatch ASCII line bridge")
-    parser.add_argument("--base-url", required=True, help="local dashboard API, e.g. http://127.0.0.1:8002/api")
+    parser.add_argument("--base-url", help="local dashboard API, e.g. http://127.0.0.1:8002/api")
     parser.add_argument("--base-id", default="BASE")
-    source = parser.add_mutually_exclusive_group(required=True)
+    source = parser.add_mutually_exclusive_group()
     source.add_argument("--port", help="serial port such as COM4 (requires pyserial)")
     source.add_argument("--stdin", action="store_true", help="read U lines from stdin; write D lines to stdout")
-    # 115200 is a placeholder default only; the firmware owner must confirm it.
-    parser.add_argument("--baud", type=int, default=115200, help="serial baud rate (default 115200; firmware owner must confirm)")
+    parser.add_argument("--baud", type=int, help="serial baud rate (the firmware owner must confirm it)")
+    parser.add_argument("--list-ports", action="store_true", help="list serial ports and exit")
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
+    if args.list_ports:
+        try:
+            return list_serial_ports()
+        except RuntimeError as exc:
+            print(f"serial bridge refused: {exc}", file=sys.stderr)
+            return 2
     try:
-        host, port, api_prefix = validate_base_url(args.base_url)
-    except ValueError as exc:
+        file_config = load_bridge_config(BRIDGE_CONFIG_PATH)
+        port_value, baud_value, base_url_value = resolve_bridge_settings(
+            file_config, args.port, args.baud, args.base_url
+        )
+    except (OSError, ValueError) as exc:
         print(f"serial bridge refused: {exc}", file=sys.stderr)
         return 2
-    if args.baud <= 0:
-        print("serial bridge refused: --baud must be positive", file=sys.stderr)
+    if base_url_value is None:
+        print("serial bridge refused: base URL missing; use --base-url or set it in data/bridge.json", file=sys.stderr)
+        return 2
+    if not args.stdin and port_value is None:
+        print("serial bridge refused: port missing; use --port or set it in data/bridge.json (or choose --stdin)", file=sys.stderr)
+        return 2
+    if not args.stdin and baud_value is None:
+        print("serial bridge refused: baud missing; use --baud or set it in data/bridge.json", file=sys.stderr)
+        return 2
+    try:
+        host, port, api_prefix = validate_base_url(base_url_value)
+    except ValueError as exc:
+        print(f"serial bridge refused: {exc}", file=sys.stderr)
         return 2
     token = os.environ.get("TRAILWATCH_BRIDGE_TOKEN", "")
     if not token:
@@ -349,7 +459,8 @@ def main(argv: list[str] | None = None) -> int:
             write_downlink = lambda text: (sys.stdout.write(text), sys.stdout.flush())
         else:
             try:
-                serial_lines, serial_handle = _serial_lines(args.port, args.baud)
+                assert port_value is not None and baud_value is not None
+                serial_lines, serial_handle = _serial_lines(port_value, baud_value)
             except (RuntimeError, OSError, ValueError) as exc:
                 print(f"serial bridge refused: {_safe_message(exc, token)}", file=sys.stderr)
                 return 2

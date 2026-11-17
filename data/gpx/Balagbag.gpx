@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<gpx version="1.1" creator="OsmAndRouterV2" xmlns="http://www.topografix.com/GPX/1/1" xmlns:osmand="https://osmand.net/docs/technical/osmand-file-formats/osmand-gpx" xmlns:gpxtpx="https://www8.garmin.com/xmlschemas/TrackPointExtensionv1.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 https://www.topografix.com/GPX/1/1/gpx.xsd">
+  <metadata>
+    <name>Balagbag</name>
+  </metadata>
+  <trk>
+    <name>Balagbag</name>
+    <trkseg>
+      <trkpt lat="14.8240338" lon="121.1798787" />
+      <trkpt lat="14.8241357" lon="121.1803041" />
+      <trkpt lat="14.8241357" lon="121.1803853" />
+      <trkpt lat="14.8243516" lon="121.1807547" />
+      <trkpt lat="14.8245933" lon="121.1809095" />
+      <trkpt lat="14.8249544" lon="121.1808726" />
+      <trkpt lat="14.8254258" lon="121.1809039" />
+      <trkpt lat="14.8259212" lon="121.1808523" />
+      <trkpt lat="14.8261092" lon="121.1807623" />
+      <trkpt lat="14.8258631" lon="121.1792564" />
+      <trkpt lat="14.8262663" lon="121.1788566" />
+      <trkpt lat="14.825694" lon="121.1785416" />
+      <trkpt lat="14.8250346" lon="121.1790234" />
+      <trkpt lat="14.8241132" lon="121.1796849" />
+    </trkseg>
+  </trk>
+</gpx>

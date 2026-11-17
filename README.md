@@ -142,6 +142,10 @@ python tools\fake_esp32.py | python tools\serial_bridge.py --stdin
 
 Windows PowerShell puts a BOM at the start of piped text, so the bridge reads stdin as `utf-8-sig`. A real serial port does not send one.
 
+### Launching the serial bridge
+
+On the first run, `Launch Bridge.bat` creates `data/bridge.json` from `data/bridge.example.json`. The example leaves `base_url` unset, so the launcher uses the dashboard port saved by `Launch Dashboard.bat`; start the dashboard first if no saved port is available. Check that `port` is the connected base-station serial port; if that COM port is absent, the launcher lists available ports and stops so you can edit `port`. The local `bridge.json` is git-ignored. The launcher reads the active DEMO/LIVE bridge token without displaying it, prints the selected mode, and asks you to type `LIVE` before starting in LIVE mode. Use `Launch Bridge.bat --list-ports` to list detected ports, or pass options such as `--port COM6 --baud 115200 --base-url http://127.0.0.1:8000/api` to override the file. The firmware owner must confirm the baud rate before hardware use.
+
 ## Simulator
 
 `tools/simulate_hikers.php` posts logical packets to the bridge API in DEMO only. It does not simulate radio hardware.
