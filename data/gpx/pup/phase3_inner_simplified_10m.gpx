@@ -1,0 +1,19 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<gpx version="1.1" creator="OsmAnd 5.5.2" xmlns="http://www.topografix.com/GPX/1/1" xmlns:osmand="https://osmand.net/docs/technical/osmand-file-formats/osmand-gpx" xmlns:gpxtpx="https://www8.garmin.com/xmlschemas/TrackPointExtensionv1.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 https://www.topografix.com/GPX/1/1/gpx.xsd">
+  <metadata>
+    <name>2026-12-03_16-21_Thu - Phase 3 Inner</name>
+  </metadata>
+  <trk>
+    <trkseg>
+      <trkpt lat="14.598552" lon="121.0114701"/>
+      <trkpt lat="14.5979241" lon="121.0113244"/>
+      <trkpt lat="14.5971041" lon="121.0117105"/>
+      <trkpt lat="14.5966736" lon="121.0113332"/>
+      <trkpt lat="14.5969824" lon="121.0110553"/>
+      <trkpt lat="14.5968899" lon="121.0106641"/>
+      <trkpt lat="14.5971506" lon="121.0105434"/>
+      <trkpt lat="14.5978988" lon="121.0106456"/>
+      <trkpt lat="14.598552" lon="121.0114701"/>
+    </trkseg>
+  </trk>
+</gpx>

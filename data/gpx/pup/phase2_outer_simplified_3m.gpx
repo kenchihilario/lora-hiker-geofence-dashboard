@@ -1,0 +1,25 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<gpx version="1.1" creator="OsmAnd 5.5.2" xmlns="http://www.topografix.com/GPX/1/1" xmlns:osmand="https://osmand.net/docs/technical/osmand-file-formats/osmand-gpx" xmlns:gpxtpx="https://www8.garmin.com/xmlschemas/TrackPointExtensionv1.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 https://www.topografix.com/GPX/1/1/gpx.xsd">
+  <metadata>
+    <name>2026-12-03_15-53_Thu - Outer</name>
+  </metadata>
+  <trk>
+    <trkseg>
+      <trkpt lat="14.5988182" lon="121.0119581"/>
+      <trkpt lat="14.5987026" lon="121.0116994"/>
+      <trkpt lat="14.5984862" lon="121.0115559"/>
+      <trkpt lat="14.5983238" lon="121.0116064"/>
+      <trkpt lat="14.5975341" lon="121.0116731"/>
+      <trkpt lat="14.5973531" lon="121.0119163"/>
+      <trkpt lat="14.597343" lon="121.0120891"/>
+      <trkpt lat="14.5974518" lon="121.0123195"/>
+      <trkpt lat="14.5976184" lon="121.0124553"/>
+      <trkpt lat="14.5980646" lon="121.0124829"/>
+      <trkpt lat="14.5981792" lon="121.0124051"/>
+      <trkpt lat="14.5984504" lon="121.0124063"/>
+      <trkpt lat="14.5986732" lon="121.0123133"/>
+      <trkpt lat="14.598767" lon="121.0121798"/>
+      <trkpt lat="14.5988182" lon="121.0119581"/>
+    </trkseg>
+  </trk>
+</gpx>

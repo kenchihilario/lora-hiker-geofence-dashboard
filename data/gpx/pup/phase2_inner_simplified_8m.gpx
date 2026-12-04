@@ -1,0 +1,21 @@
+<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<gpx version="1.1" creator="OsmAnd 5.5.2" xmlns="http://www.topografix.com/GPX/1/1" xmlns:osmand="https://osmand.net/docs/technical/osmand-file-formats/osmand-gpx" xmlns:gpxtpx="https://www8.garmin.com/xmlschemas/TrackPointExtensionv1.xsd" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.topografix.com/GPX/1/1 https://www.topografix.com/GPX/1/1/gpx.xsd">
+  <metadata>
+    <name>2026-12-03_15-45_Thu - Inner</name>
+  </metadata>
+  <trk>
+    <trkseg>
+      <trkpt lat="14.5987705" lon="121.0119975"/>
+      <trkpt lat="14.5986733" lon="121.0117242"/>
+      <trkpt lat="14.5985024" lon="121.0116243"/>
+      <trkpt lat="14.5977079" lon="121.0116686"/>
+      <trkpt lat="14.597496" lon="121.011814"/>
+      <trkpt lat="14.5974176" lon="121.0121431"/>
+      <trkpt lat="14.5975366" lon="121.0123593"/>
+      <trkpt lat="14.5977281" lon="121.0124267"/>
+      <trkpt lat="14.5984044" lon="121.0123904"/>
+      <trkpt lat="14.5986202" lon="121.0123191"/>
+      <trkpt lat="14.5987705" lon="121.0119975"/>
+    </trkseg>
+  </trk>
+</gpx>
