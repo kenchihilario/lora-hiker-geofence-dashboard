@@ -114,10 +114,6 @@ Record a GPX track with a phone app (I use OsmAnd) while walking the corridor, t
 
 Only operator-supplied coordinates are in the site config, and they are marked UNSURVEYED. Real Base Camp and Checkpoint coordinates are entered in Settings and marked verified only after checking them on site.
 
-### Optional local map backdrop
-
-The editor can display `public/assets/maps/<site-id>.png` when matching bounds metadata exists. The image is display-only and does not change saved coordinates or corridor geometry. Use `python tools/make_map_backdrop.py --site-id pup --tiles-dir tmp/tiles --zoom 17` to stitch a small local XYZ tile set stored as `<tiles-dir>/<zoom>/<x>/<y>.png`; no network request is made by this tool. Keep the source tiles in `tmp/tiles/` (ignored by Git). Supply OpenStreetMap-derived tiles from a self-hosted/local extract, or use an offline-permitted provider only after changing the attribution text to match that provider. At the default 350 m radius, zoom 18 needs more than the 30-tile safety cap; use zoom 17 or reduce the radius. The standard OpenStreetMap tile server prohibits offline tile downloads and prefetching, even for a small area; do not use `tile.openstreetmap.org` for this purpose ([tile usage policy](https://operations.osmfoundation.org/policies/tiles/)). The source acquisition date is left unknown unless supplied with `--fetch-date`.
-
 ## Serial bridge (no hardware needed to try it)
 
 `tools/serial_bridge.py` reads text lines from the ESP32 over USB (or from stdin), posts each one to the bridge API, and writes one reply line back. `tools/fake_esp32.py` prints fake lines so I can test without boards. This line format is only for the USB link between the Base Camp ESP32 and the laptop. It is **not** the over-the-air packet.
