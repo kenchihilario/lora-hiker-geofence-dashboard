@@ -1,6 +1,6 @@
 # Trailwatch Dashboard
 
-A local, offline hiker-tracking dashboard I built for our thesis project (two-way LoRa GPS hiker tracking) because I wanted to learn more about PHP, MariaDB, geofencing, and how a base station talks to hiker devices. It runs on my laptop with no internet and no map tiles: the map is plain SVG drawn by my own JavaScript.
+A local, offline hiker-tracking dashboard I built for our thesis project (two-way LoRa GPS hiker tracking) because I wanted to learn more about PHP, MariaDB, geofencing, and how a base station talks to hiker devices. It runs on my laptop with no internet. The maps are local SVG and, when prepared separately, an optional static backdrop image; the app never contacts a tile server.
 
 I'm a Computer Engineering student, so this is a school project and not a finished product. Please read the "What works and what doesn't" part before trusting anything in here.
 
@@ -113,6 +113,10 @@ Record a GPX track with a phone app (I use OsmAnd) while walking the corridor, t
 - Every save is a new version. This is generated geometry, not a survey.
 
 Only operator-supplied coordinates are in the site config, and they are marked UNSURVEYED. Real Base Camp and Checkpoint coordinates are entered in Settings and marked verified only after checking them on site.
+
+### Optional local map backdrop
+
+The editor can display `public/assets/maps/<site-id>.png` when matching bounds metadata exists. The image is display-only and does not change saved coordinates or corridor geometry. Use `python tools/make_map_backdrop.py --site-id pup --tiles-dir tmp/tiles --zoom 17` to stitch a small local XYZ tile set stored as `<tiles-dir>/<zoom>/<x>/<y>.png`; no network request is made by this tool. Keep the source tiles in `tmp/tiles/` (ignored by Git). Supply OpenStreetMap-derived tiles from a self-hosted/local extract, or use an offline-permitted provider only after changing the attribution text to match that provider. At the default 350 m radius, zoom 18 needs more than the 30-tile safety cap; use zoom 17 or reduce the radius. The standard OpenStreetMap tile server prohibits offline tile downloads and prefetching, even for a small area; do not use `tile.openstreetmap.org` for this purpose ([tile usage policy](https://operations.osmfoundation.org/policies/tiles/)). The source acquisition date is left unknown unless supplied with `--fetch-date`.
 
 ## Serial bridge (no hardware needed to try it)
 
