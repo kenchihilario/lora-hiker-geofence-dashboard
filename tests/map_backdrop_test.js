@@ -49,7 +49,7 @@ fallback.then(value=>{
   assert.ok(page.includes('id="editor-backdrop" hidden')&&page.includes('id="editor-grid"'));
   console.log('PASS missing map metadata falls back to the plain editor background without surfacing an error');
 
-  for(const file of ['public/assets/js/safe-zone.js','public/safe-zone.php','public/assets/css/dashboard.css']){
+  for(const file of ['public/assets/js/safe-zone.js','public/safe-zone.php','public/assets/css/dashboard.css','tools/make_map_backdrop.py']){
     const text=fs.readFileSync(path.join(root,file),'utf8');
     assert.doesNotMatch(text,/https?:\/\/|tile\.openstreetmap\.org|L\.tileLayer/i,`${file} must not add a remote map URL`);
   }
