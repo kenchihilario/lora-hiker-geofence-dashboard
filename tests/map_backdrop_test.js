@@ -8,12 +8,13 @@ const editor=fs.readFileSync(path.join(root,'public/assets/js/safe-zone.js'),'ut
 const page=fs.readFileSync(path.join(root,'public/safe-zone.php'),'utf8');
 const css=fs.readFileSync(path.join(root,'public/assets/css/dashboard.css'),'utf8');
 const tool=fs.readFileSync(path.join(root,'tools/make_map_extract.py'),'utf8');
+const router=fs.readFileSync(path.join(root,'public/router.php'),'utf8');
 const lines=editor.split(/\r?\n/);
 const readFunction=name=>lines.find(line=>line.startsWith(name));
 const buildStart=editor.indexOf('function buildBackdropPaths('),buildEnd=editor.indexOf('\nasync function readBackdrop(',buildStart);
 const buildDeclaration=editor.slice(buildStart,buildEnd);
-const pure=[readFunction('const project=p=>'),readFunction('const screen=p=>'),readFunction('function validBackdropBounds('),readFunction('async function fetchBackdropJSON('),readFunction('function backdropFitCorners('),readFunction('function backdropLines('),buildDeclaration,readFunction('async function readBackdrop(')].join('\n');
-const api=vm.runInNewContext(`(()=>{${pure};return{readBackdrop,buildBackdropPaths,backdropFitCorners};})()`,{view:{lat0:14.598,lon0:121.011,minX:-200,maxX:200,minY:-200,maxY:200},Math,Number,Object});
+const pure=['let backdropWarningShown=false;',readFunction('function warnBackdrop('),readFunction('const project=p=>'),readFunction('const screen=p=>'),readFunction('function validBackdropBounds('),readFunction('async function fetchBackdropJSON('),readFunction('function backdropFitCorners('),readFunction('function backdropLines('),buildDeclaration,readFunction('async function readBackdrop(')].join('\n');
+const api=vm.runInNewContext(`(()=>{${pure};return{readBackdrop,buildBackdropPaths,backdropFitCorners};})()`,{view:{lat0:14.598,lon0:121.011,minX:-200,maxX:200,minY:-200,maxY:200},Math,Number,Object,console:{warn(){}}});
 
 (async()=>{
   const bounds={north:14.600,south:14.596,east:121.013,west:121.009};
@@ -36,6 +37,10 @@ const api=vm.runInNewContext(`(()=>{${pure};return{readBackdrop,buildBackdropPat
   console.log('PASS backdrop bounds are included in the editor fit points');
 
   assert.ok(page.includes('<g id="editor-backdrop" hidden></g>')&&page.indexOf('id="editor-backdrop"')<page.indexOf('id="editor-grid"'));
+  assert.match(page,/assets\/css\/dashboard\.css\?v=20261206-1/);assert.match(page,/assets\/js\/safe-zone\.js\?v=20261206-1/);
+  assert.match(router,/\$file=__DIR__\.\$path;if\(\$path!=='\/'&&is_file\(\$file\)\)return false/);
+  for(const file of ['public/assets/maps/pup.json','public/assets/maps/pup.geojson','public/assets/maps/balagbag.json','public/assets/maps/balagbag.geojson'])assert.ok(fs.statSync(path.join(root,file)).isFile(),`${file} exists for the static-file route`);
+  assert.match(editor,/console\.warn\(`Safe-zone backdrop/);
   assert.match(css,/#editor-svg[^{]*\{[^}]*overflow:\s*hidden/s);
   for(const file of ['public/assets/js/safe-zone.js','public/safe-zone.php','public/assets/css/dashboard.css']){
     const text=fs.readFileSync(path.join(root,file),'utf8');assert.doesNotMatch(text,/https?:\/\/|tile\.openstreetmap\.org|L\.tileLayer/i,`${file} must stay local at runtime`);
@@ -44,4 +49,27 @@ const api=vm.runInNewContext(`(()=>{${pure};return{readBackdrop,buildBackdropPat
   for(const kind of ['building','path','road','water','pitch','track','park'])assert.match(css,new RegExp(`backdrop-${kind}`));
   assert.match(css,/--svg-css-scale/);assert.match(css,/#editor-poly/);assert.match(css,/#editor-grid text/);assert.match(css,/\.edit-point text/);
   console.log('PASS local SVG hooks and backdrop styles remain; no tile-server URL is present');
+
+  const geoText=fs.readFileSync(path.join(root,'public/assets/js/safe-zone.js'),'utf8'),geoLines=geoText.split(/\r?\n/),buildStart=geoText.indexOf('function buildBackdropPaths('),buildEnd=geoText.indexOf('\nasync function readBackdrop(',buildStart),decls=[geoLines.find(line=>line.startsWith('const project=p=>')),geoLines.find(line=>line.startsWith('const screen=p=>')),geoLines.find(line=>line.startsWith('function backdropLines(')),geoText.slice(buildStart,buildEnd)].join('\n');
+  for(const site of ['pup','balagbag']){
+    const localFetch=async url=>{assert.match(url,new RegExp(`^assets/maps/${site}\\.(json|geojson)$`));const data=JSON.parse(fs.readFileSync(path.join(root,'public',url),'utf8'));return{ok:true,json:async()=>data};};
+    const realBackdrop=await api.readBackdrop(localFetch,site);assert.ok(realBackdrop,`${site} data loads through the editor's real loader`);
+    const geo={type:'FeatureCollection',features:realBackdrop.features},meta={bounds:realBackdrop.bounds};
+    const loaded={},types={};for(const feature of geo.features){const kind=feature.properties?.kind,type=feature.geometry?.type;loaded[kind]=(loaded[kind]||0)+1;types[type]=(types[type]||0)+1;}
+    const view={lat0:meta.bounds.north,lon0:meta.bounds.west,minX:0,maxX:1,minY:0,maxY:1};
+    const context=vm.createContext({view,Math,Number,Object});vm.runInContext(`${decls};`,context);
+    const project=vm.runInContext('project',context);
+    const corners=[project({latitude:meta.bounds.north,longitude:meta.bounds.west}),project({latitude:meta.bounds.south,longitude:meta.bounds.east})];
+    view.minX=Math.min(...corners.map(p=>p.x))-30;view.maxX=Math.max(...corners.map(p=>p.x))+30;view.minY=Math.min(...corners.map(p=>p.y))-30;view.maxY=Math.max(...corners.map(p=>p.y))+30;
+    const build=vm.runInContext('buildBackdropPaths',context),svgGroup={innerHTML:''};svgGroup.innerHTML=build(geo.features);const markup=svgGroup.innerHTML,drawn={},pathLengths={};
+    for(const match of markup.matchAll(/<path class="backdrop-([a-z]+)" fill-rule="evenodd" d="([^"]*)"\/>/g)){const kind=match[1],d=match[2];pathLengths[kind]=d.length;}
+    for(const feature of geo.features){const kind=feature.properties?.kind;if(build([feature]))drawn[kind]=(drawn[kind]||0)+1;}
+    const firstCoords=feature=>{const g=feature.geometry,c=g.coordinates;if(g.type==='LineString')return c;if(g.type==='MultiLineString')return c[0];if(g.type==='Polygon')return c[0];if(g.type==='MultiPolygon')return c[0][0];return[];};
+    const building=geo.features.find(f=>f.properties?.kind==='building'),pathFeature=geo.features.find(f=>f.properties?.kind==='path');
+    const screen=vm.runInContext('screen',context),samples={};
+    for(const [kind,feature] of [['building',building],['path',pathFeature]]){const coords=firstCoords(feature).slice(0,3).map(([lon,lat])=>screen({longitude:lon,latitude:lat}));samples[kind]=coords;assert.ok(coords.every(p=>p.x>=0&&p.x<=800&&p.y>=0&&p.y<=520),`${site} ${kind} sample coordinates should fall in the viewBox`);}
+    console.log(`${site} loaded ${JSON.stringify(loaded)} geometry-types ${JSON.stringify(types)} drawn ${JSON.stringify(drawn)} merged-d-lengths ${JSON.stringify(pathLengths)} sample-screen ${JSON.stringify(samples)}`);
+    assert.ok(Object.values(drawn).reduce((a,b)=>a+b,0)>0,`${site} must draw visible features`);
+  }
+  console.log('PASS real PUP and Balagbag extracts produce visible in-view backdrop paths');
 })().catch(error=>{console.error(error);process.exitCode=1;});
