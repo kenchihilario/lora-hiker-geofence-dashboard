@@ -414,6 +414,7 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 #site-reference-list { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 16px; }
 .reference-chip { padding: 7px 10px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); color: var(--text-2); font-size: 13px; }
 .settings-shell { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-content: start; max-width: 1250px; }
+.settings-shell { align-items: start; }
 .settings-shell > .global-mode-banner, .settings-shell > .editor-head, .settings-shell > .editor-status { grid-column: 1 / -1; }
 .settings-shell > .settings-card { min-width: 0; margin: 0; }
 #crossings-panel, #marker-checks-panel, #position-error-panel, #packet-annotation-panel { grid-column: 1 / -1; }
@@ -433,12 +434,114 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 .registry-row small { margin-top: 2px; color: var(--muted); font-size: 13px; }
 .registry-check { color: var(--safe-text); }
 .mode-large { margin: 8px 0; color: var(--green); font-size: 24px; font-weight: 750; }
+.mode-settings .mode-large { color: var(--ochre-text); }
+.global-mode-banner.mode-live ~ .mode-settings .mode-large { color: var(--ember-text); }
 .mode-settings > label { max-width: 420px; }
 .mode-settings #mode-description { color: var(--muted); }
 .crossings-table-wrap { max-height: 520px; margin-top: 12px; border: 1px solid var(--border); border-radius: 9px; }
 .crossings-table-wrap table { min-width: 900px; }
 .settings-card [role="status"] { color: var(--text-2); }
 .settings-card label[hidden]{display:none!important}
+
+/* Settings form rhythm and page-header controls. */
+.top-avatar:hover, .top-avatar:focus-visible {
+  border-color: #AFC8B7;
+  background: var(--safe-tint);
+  color: var(--safe-text);
+  outline: 2px solid #4E8F78;
+  outline-offset: 2px;
+}
+.editor-head .operator-logout button { color: #3C494F; }
+.editor-head .operator-logout button:focus-visible { outline-color: #4E8F78; }
+.settings-card .registry-form { row-gap: 14px; }
+.settings-card > label { margin-bottom: 14px; }
+.settings-card > p + label,
+.settings-card > p + .registry-form,
+.settings-card > form + label,
+.settings-card > form + hr + label { margin-top: 8px; }
+#crossings-controls {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: end;
+  column-gap: 8px;
+  row-gap: 14px;
+}
+#crossings-controls > button,
+#marker-check-controls > button,
+#position-error-controls > button,
+#clear-demo-panel > button,
+#test-session-form > button,
+#hiker-form > button,
+#network-node-form > button,
+#reference-point-form > button,
+#site-location-form > button,
+#apply-mode,
+#bench-range-form > button,
+#packet-annotation-range-form > div > button {
+  margin-top: 12px;
+}
+#packet-annotation-range-form > div > button + button { margin-left: 8px; }
+#hiker-form { column-gap: 8px; }
+#annotation-clear-button,
+#hiker-clear,
+#clear-demo,
+.registry-row button,
+#crossing-reentry,
+#crossing-end,
+#position-error-stamp-inside,
+#position-error-stamp-outside,
+#live-check-button {
+  border: 1px solid #9BAAA1;
+  background: transparent;
+  color: var(--text-2);
+}
+#annotation-clear-button:hover,
+#hiker-clear:hover,
+.registry-row button:hover,
+#crossing-reentry:hover,
+#crossing-end:hover,
+#position-error-stamp-inside:hover,
+#position-error-stamp-outside:hover,
+#live-check-button:hover { border-color: var(--green); background: var(--safe-tint); color: var(--safe-text); }
+#clear-demo { border-color: #C8877C; color: var(--ember-text); }
+#clear-demo:hover { border-color: var(--ember); background: var(--ember-tint); }
+#annotation-set-button,
+#crossing-start,
+#marker-check-run,
+#position-error-save,
+#test-session-form > button,
+#hiker-form > button[type="submit"],
+#network-node-form > button[type="submit"],
+#reference-point-form > button[type="submit"],
+#site-location-form > button[type="submit"],
+#apply-mode,
+#bench-range-form > button[type="submit"] {
+  border-color: #356B55;
+  background: var(--green);
+  color: #FFFFFF;
+}
+#annotation-set-button:hover,
+#crossing-start:hover,
+#marker-check-run:hover,
+#position-error-save:hover,
+#test-session-form > button:hover,
+#hiker-form > button[type="submit"]:hover,
+#network-node-form > button[type="submit"]:hover,
+#reference-point-form > button[type="submit"]:hover,
+#site-location-form > button[type="submit"]:hover,
+#apply-mode:hover,
+#bench-range-form > button[type="submit"]:hover {
+  border-color: #2F624F;
+  background: #356B55;
+  color: #FFFFFF;
+}
+#crossings-controls > button:disabled,
+#marker-check-controls > button:disabled,
+#position-error-controls > button:disabled,
+.settings-card button:disabled { border-color: #D4D9D4; background: #E8EBE7; color: #5D6862; opacity: 1; }
+.settings-card label { margin-bottom: 0; }
+.settings-card .registry-form > label { margin-bottom: 0; }
+.settings-card .registry-form > p { margin-top: 8px; }
 .login-shell { display: grid; min-height: 100vh; place-items: center; padding: 24px; background-color: var(--bg); background-image: repeating-radial-gradient(ellipse at 15% 30%, transparent 0 30px, rgba(38,68,60,.035) 31px 32px, transparent 33px 51px), repeating-radial-gradient(ellipse at 83% 75%, transparent 0 43px, rgba(38,68,60,.025) 44px 45px, transparent 46px 65px); }
 .login-card { width: min(100%, 440px); padding: 30px; }
 .login-card h1 { margin: 5px 0 8px; font-size: 28px; }
