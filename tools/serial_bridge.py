@@ -349,7 +349,7 @@ def _process_line(
         extra = " error=invalid JSON response"
     else:
         command = data.get("command")
-        if not data.get("duplicate") and isinstance(command, dict):
+        if isinstance(command, dict):
             try:
                 d_line = format_downlink_line(command)
                 write_downlink(d_line)
