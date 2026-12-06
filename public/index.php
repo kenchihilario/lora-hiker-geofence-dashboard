@@ -21,11 +21,12 @@ function e(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 
   <meta name="csrf-token" content="<?= htmlspecialchars($csrfToken,ENT_QUOTES,'UTF-8') ?>">
   <meta name="theme-color" content="#101918">
   <title><?= e($dashboardMode) ?> · Trailwatch · Operations</title>
-  <link rel="stylesheet" href="assets/css/dashboard.css?v=20261107-1">
+  <link rel="stylesheet" href="assets/css/dashboard.css?v=20261206-2">
   <script src="assets/js/source-flags.js?v=20261105-2" defer></script>
-  <script src="assets/js/dashboard-label-layout.js?v=20261104-1" defer></script>
+  <script src="assets/js/map-backdrop.js?v=20261206-1" defer></script>
+  <script src="assets/js/dashboard-label-layout.js?v=20261206-1" defer></script>
   <script src="assets/js/utc-time.js?v=20261110-1" defer></script>
-  <script src="assets/js/dashboard.js?v=20261110-2" defer></script>
+  <script src="assets/js/dashboard.js?v=20261206-1" defer></script>
 </head>
 <body data-active-mode="<?= e($dashboardMode) ?>">
 <div class="app-shell">
@@ -59,17 +60,17 @@ function e(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 
 
     <div class="content-grid"><div class="api-error" id="api-error" role="alert" hidden></div><div class="database-check-inline" id="database-check-inline" role="status">Checking active database…</div>
       <section class="panel map-panel" aria-labelledby="map-title">
-        <div class="panel-heading"><div><div class="section-kicker">FIELD MAP</div><h2 id="map-title">Trail &amp; hiker locations</h2></div><span class="offline-pill"><span>▧</span> TILE-FREE LOCAL MAP</span></div>
+        <div class="panel-heading"><div><div class="section-kicker">FIELD MAP</div><h2 id="map-title">Trail &amp; hiker locations</h2></div><div class="dashboard-map-actions"><label class="map-backdrop-toggle"><input id="show-map" type="checkbox"> Show map</label><label class="map-backdrop-toggle"><input id="show-all-hikers" type="checkbox"> Show all hikers</label><span class="offline-pill" id="map-fit-label">Fit to site</span></div></div>
         <div class="map-wrap">
           <div class="no-safe-zone" id="no-safe-zone" hidden>No safe zone set · hikers will remain unclassified until a polygon is configured.</div>
           <svg class="trail-map" viewBox="0 0 800 470" role="img" aria-labelledby="map-desc" preserveAspectRatio="xMidYMid meet">
-            <title id="map-desc">Local metric trail sketch; no map tiles or network map data are loaded.</title>
+            <title id="map-desc">Local metric map with an optional offline vector backdrop.</title>
             <rect id="map-background" class="map-background" width="800" height="470"/>
-            <g id="map-grid"></g><path id="api-zone" fill-rule="evenodd"/><g id="api-reference-points"></g><g id="api-markers"><text class="map-empty-title" x="400" y="220" text-anchor="middle">No positions yet</text><text class="map-empty-hint" x="400" y="246" text-anchor="middle">Register hikers and configure a safe zone to see positions.</text></g><g id="map-north-scale"></g>
+            <g id="api-backdrop" hidden></g><g id="map-grid"></g><path id="api-zone" fill-rule="evenodd"/><g id="api-reference-points"></g><g id="api-markers"><text class="map-empty-title" x="400" y="220" text-anchor="middle">No positions yet</text><text class="map-empty-hint" x="400" y="246" text-anchor="middle">Register hikers and configure a safe zone to see positions.</text></g><g id="map-edge-indicators"></g><g id="map-north-scale"></g>
           </svg>
           <div class="map-scale" id="map-scale-label">Meters · local frame</div>
         </div>
-        <div class="map-legend"><span><i class="legend-dot safe"></i>Safe</span><span><i class="legend-dot danger"></i>Off trail</span><span><i class="legend-line"></i>Safe-zone boundary</span><span class="legend-note">Position markers · meter grid</span></div>
+        <div class="map-legend"><span><i class="legend-dot safe"></i>Safe</span><span><i class="legend-dot danger"></i>Off trail</span><span><i class="legend-line"></i>Safe-zone boundary</span><span class="legend-note">Position markers · meter grid</span><span id="map-attribution" hidden>© OpenStreetMap contributors</span></div>
       </section>
 
       <aside class="attention-stack"><section class="panel alert-panel" aria-labelledby="alerts-title"><div class="panel-heading"><div><div class="section-kicker">ATTENTION</div><h2 id="alerts-title">Recent alerts</h2></div><span class="alert-counter"><?= $dashboardMode==='LIVE'?'0 ACTIVE':'2 ACTIVE' ?></span></div>

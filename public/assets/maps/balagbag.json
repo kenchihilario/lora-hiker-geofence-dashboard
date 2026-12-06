@@ -1,0 +1,19 @@
+{
+  "bounds": {
+    "north": 14.828,
+    "south": 14.8225,
+    "east": 121.182,
+    "west": 121.1775
+  },
+  "source": "OpenStreetMap contributors, ODbL",
+  "extraction_date": "2026-12-06",
+  "feature_counts": {
+    "building": 7,
+    "path": 13,
+    "road": 3,
+    "water": 1,
+    "pitch": 0,
+    "track": 0,
+    "park": 0
+  }
+}

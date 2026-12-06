@@ -1,6 +1,6 @@
 # Trailwatch Dashboard
 
-A local, offline hiker-tracking dashboard I built for our thesis project (two-way LoRa GPS hiker tracking) because I wanted to learn more about PHP, MariaDB, geofencing, and how a base station talks to hiker devices. It runs on my laptop with no internet and no map tiles: the map is plain SVG drawn by my own JavaScript.
+A local, offline hiker-tracking dashboard I built for our thesis project (two-way LoRa GPS hiker tracking) because I wanted to learn more about PHP, MariaDB, geofencing, and how a base station talks to hiker devices. It runs on my laptop with no internet. The maps are local SVG and, when prepared separately, an optional static backdrop image; the app never contacts a tile server.
 
 I'm a Computer Engineering student, so this is a school project and not a finished product. Please read the "What works and what doesn't" part before trusting anything in here.
 
@@ -113,6 +113,10 @@ Record a GPX track with a phone app (I use OsmAnd) while walking the corridor, t
 - Every save is a new version. This is generated geometry, not a survey.
 
 Only operator-supplied coordinates are in the site config, and they are marked UNSURVEYED. Real Base Camp and Checkpoint coordinates are entered in Settings and marked verified only after checking them on site.
+
+### Optional offline vector backdrop
+
+The safe-zone editor can show a local OpenStreetMap vector extract at `public/assets/maps/<site-id>.geojson` with matching bounds in `<site-id>.json`. The SVG is display-only; it does not change saved coordinates or corridor geometry, and the app never contacts a map server. Run `python tools/make_map_extract.py --site-id pup` to make one small extract around the raw PUP GPX tracks (40 m padding). It makes one Overpass data request with at most one retry and refuses an area over 1 km by 1 km. For a manual export from openstreetmap.org, choose Export > Manually select a different area, save as `tmp/pup.osm`, then run `python tools/make_map_extract.py --site-id pup --input tmp/pup.osm --out public/assets/maps`. The extract is limited to 300 KB. Give visible credit to © OpenStreetMap contributors and note the Open Database License (ODbL). This is a small one-time data extraction, not a tile download or bulk map download.
 
 ## Serial bridge (no hardware needed to try it)
 

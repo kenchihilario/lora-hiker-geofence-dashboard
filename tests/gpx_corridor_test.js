@@ -1,6 +1,7 @@
 require('./test-preflight.js');
 const assert = require('node:assert/strict');
 const fs=require('node:fs');
+const vm=require('node:vm');
 const { bufferTrack, simplifyTrack, trackLengthMeters } = require('../public/assets/js/safe-zone-geometry.js');
 const editor=fs.readFileSync(require('node:path').join(__dirname,'../public/assets/js/safe-zone.js'),'utf8');
 const editorPage=fs.readFileSync(require('node:path').join(__dirname,'../public/safe-zone.php'),'utf8');
@@ -31,7 +32,9 @@ assert.equal(closedSimplified.points[0].longitude,closedSimplified.points.at(-1)
 assert.ok(closedSimplified.maxDeviationMeters<=2.000001);
 assert.ok(bufferTrack(closedSimplified.points,15).length<=500);
 console.log('PASS 3000-point closed GPX simplifies, retains closure, and stays under polygon vertex limit');
-const editorFlat=editor.replace(/\s+/g,'');assert.ok(editorFlat.includes('TrailGeometry.simplifyTrack(track,tolerance)')&&editorFlat.includes('measuredmaximumdeviation')&&editorFlat.includes('simplified.length>250'));
+const editorFlat=editor.replace(/\s+/g,'');assert.ok(editorFlat.includes('TrailGeometry.needsLoopCleaning(track)')&&editorFlat.includes('TrailGeometry.cleanLoopTrack(track)')&&editorFlat.includes('TrailGeometry.simplifyTrack(simplified,tolerance)')&&editorFlat.includes('for(constcandidateToleranceof[2,3,5,8,10])')&&editorFlat.includes('measuredmaximumdeviation')&&editorFlat.includes('simplified.length>250')&&editorFlat.includes("['Auto-clean',cleaning?.summary||'Noloopcleanupneeded']")&&editorFlat.includes('recordingNote.value=autoCleanNoteValue(recordingNote.value,noteSummary)'));
+const noteFunction=editor.match(/function autoCleanNoteValue\(existing,summary\)\{[\s\S]*?\n\}/)?.[0];assert.ok(noteFunction,'safe-zone editor defines the tested note helper');const autoCleanNoteValue=vm.runInNewContext(`${noteFunction}; autoCleanNoteValue;`),noteSummary='Auto-clean: trimmed 1 start / 2 end points, kinks removed 0, kinks kept 1 (19.20 m), simplified 8 m (max dev 7.52 m)';
+assert.equal(autoCleanNoteValue('',noteSummary),noteSummary);assert.equal(autoCleanNoteValue('Phone and app note',noteSummary),`Phone and app note\n${noteSummary}`);assert.equal(autoCleanNoteValue(`Phone and app note\nAuto-clean: old summary`,noteSummary),`Phone and app note\n${noteSummary}`);assert.equal(autoCleanNoteValue('x'.repeat(1990),noteSummary).length,2000);assert.equal(autoCleanNoteValue('x'.repeat(2000),noteSummary),'x'.repeat(2000));console.log('PASS auto-clean note prefill preserves typed notes, replaces old summaries, and stays within 2000 characters');
 assert.ok(editorPage.includes('id="gpx-tolerance"')&&editorPage.includes('min="5" max="50"'));
 assert.ok(editor.includes('simplify_max_deviation_m:deviation')&&editor.includes('recorded_track_length_m:rawTrackLength'),'preview deviation and raw track length are carried into API metadata');
 assert.ok(editor.includes("$('#ground-length').addEventListener('input',()=>{if(gpxMetadata)showGpxPreview(gpxMetadata,rings.length===2);})"),'recorded-minus-ground value refreshes when ground length is entered');
