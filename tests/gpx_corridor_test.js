@@ -31,7 +31,7 @@ assert.equal(closedSimplified.points[0].longitude,closedSimplified.points.at(-1)
 assert.ok(closedSimplified.maxDeviationMeters<=2.000001);
 assert.ok(bufferTrack(closedSimplified.points,15).length<=500);
 console.log('PASS 3000-point closed GPX simplifies, retains closure, and stays under polygon vertex limit');
-const editorFlat=editor.replace(/\s+/g,'');assert.ok(editorFlat.includes('TrailGeometry.simplifyTrack(track,tolerance)')&&editorFlat.includes('measuredmaximumdeviation')&&editorFlat.includes('simplified.length>250'));
+const editorFlat=editor.replace(/\s+/g,'');assert.ok(editorFlat.includes('TrailGeometry.needsLoopCleaning(track)')&&editorFlat.includes('TrailGeometry.cleanLoopTrack(track)')&&editorFlat.includes('TrailGeometry.simplifyTrack(simplified,tolerance)')&&editorFlat.includes('for(constcandidateToleranceof[2,3,5,8,10])')&&editorFlat.includes('measuredmaximumdeviation')&&editorFlat.includes('simplified.length>250')&&editorFlat.includes("['Auto-clean',cleaning?.summary||'Noloopcleanupneeded']"));
 assert.ok(editorPage.includes('id="gpx-tolerance"')&&editorPage.includes('min="5" max="50"'));
 assert.ok(editor.includes('simplify_max_deviation_m:deviation')&&editor.includes('recorded_track_length_m:rawTrackLength'),'preview deviation and raw track length are carried into API metadata');
 assert.ok(editor.includes("$('#ground-length').addEventListener('input',()=>{if(gpxMetadata)showGpxPreview(gpxMetadata,rings.length===2);})"),'recorded-minus-ground value refreshes when ground length is entered');

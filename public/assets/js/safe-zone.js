@@ -3,7 +3,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // A safe zone is a list of rings. rings[0] is the outer edge; rings[1] (optional) is the inner edge of a
 // loop corridor, so the middle of the loop is NOT safe. An old single-ring zone is just rings=[[...]].
-let siteId='pup',site=null,zone=null,baseCamp=null,rings=[[]],view={lat0:0,lon0:0,minX:-100,maxX:100,minY:-100,maxY:100},drag=null,gpxSummary='',gpxMetadata=null;
+let siteId='pup',site=null,zone=null,baseCamp=null,rings=[[]],view={lat0:0,lon0:0,minX:-100,maxX:100,minY:-100,maxY:100},drag=null,gpxSummary='',gpxMetadata=null,gpxCleaningReport=null;
 const status=m=>{const el=$('#editor-status');el.textContent=m;el.classList.toggle('is-loading',m==='Loading site and active polygon…');},siteSelect=$('#site-select'),svg=$('#editor-svg');
 const csrf=()=>document.cookie.split('; ').find(c=>c.startsWith('TRAILWATCH_CSRF='))?.split('=').slice(1).join('=')||'';
 const logout=()=>{const host=document.querySelector('.editor-head');if(!host||host.querySelector('.operator-logout'))return;const form=document.createElement('form');form.className='operator-logout';form.method='post';form.action='logout.php';form.innerHTML=`<input type="hidden" name="csrf_token" value="${csrf()}"><button type="submit">Sign out</button>`;host.append(form);};logout();
@@ -59,8 +59,8 @@ function renderSavedMetadata(saved){renderMetadataList('#saved-metadata',[
 ]);}
 function updateLoopGuard(){const warning=$('#loop-guard-warning'),save=$('#save-zone'),state=TrailGeometry.loopGuardState(rings);const failed=rings.length===2&&!state.safe;warning.hidden=!failed;save.disabled=failed;return state;}
 function updateMarginWarning(){const value=Number($('#gpx-width').value);$('#margin-warning').hidden=!Number.isFinite(value)||value<=0||value>=10;}
-function showGpxPreview(meta,closed){const ground=$('#ground-length').value.trim(),parsedGround=ground===''?null:Number(ground),groundLength=Number.isFinite(parsedGround)?parsedGround:null,difference=groundLength===null?null:meta.recorded_track_length_m-groundLength;
-  const rows=[['GPX file name',meta.gpx_file_name],['Raw point count',meta.gpx_point_count],['Simplified point count',meta.simplified_point_count],['Simplification tolerance',meta.simplify_tolerance_m==null?'Not applied':meters(meta.simplify_tolerance_m)],['Largest deviation',meters(meta.simplify_max_deviation_m)],['Raw track length',meters(meta.recorded_track_length_m)],['Margin per side',meters(meta.margin_m)],['Corridor width',meters(2*meta.margin_m)],['Ring count',rings.filter(r=>r.length>=3).length],['Recorded minus ground',difference===null?'—':meters(difference)],['Loop rule',closed?'middle of the loop: OUTSIDE':'Open track; no loop middle']];
+function showGpxPreview(meta,closed,cleaning=gpxCleaningReport){const ground=$('#ground-length').value.trim(),parsedGround=ground===''?null:Number(ground),groundLength=Number.isFinite(parsedGround)?parsedGround:null,difference=groundLength===null?null:meta.recorded_track_length_m-groundLength;
+  const rows=[['GPX file name',meta.gpx_file_name],['Raw point count',meta.gpx_point_count],['Simplified point count',meta.simplified_point_count],['Simplification tolerance',meta.simplify_tolerance_m==null?'Not applied':meters(meta.simplify_tolerance_m)],['Largest deviation',meters(meta.simplify_max_deviation_m)],['Raw track length',meters(meta.recorded_track_length_m)],['Auto-clean',cleaning?.summary||'No loop cleanup needed'],...(cleaning?.error?[['Auto-clean review',cleaning.error]]:[]),['Margin per side',meters(meta.margin_m)],['Corridor width',meters(2*meta.margin_m)],['Ring count',rings.filter(r=>r.length>=3).length],['Recorded minus ground',difference===null?'—':meters(difference)],['Loop rule',closed?'middle of the loop: OUTSIDE':'Open track; no loop middle']];
   renderMetadataList('#gpx-preview-details',rows);$('#gpx-preview').hidden=false;
 }
 
@@ -120,18 +120,28 @@ $('#preview-gpx').addEventListener('click',async()=>{
     if(segments.length>1)throw Error('GPX contains multiple segments or routes. Import one continuous route at a time so disconnected tracks are not joined.');
     const source=segments[0]||xml.documentElement,track=[...source.querySelectorAll('trkpt,rtept')].map(p=>({latitude:Number(p.getAttribute('lat')),longitude:Number(p.getAttribute('lon'))}));
     if(track.length<2)throw Error('GPX needs at least two track or route points.');
-    const originalCount=track.length,rawTrackLength=TrailGeometry.trackLengthMeters(track);let simplified=track,deviation=0,tolerance=null;
-    if(track.length>250){
+    const originalCount=track.length,rawTrackLength=TrailGeometry.trackLengthMeters(track);let cleaning={points:track,removed:[],closed:false,maxShiftM:0,trimmedStartPoints:0,trimmedEndPoints:0};
+    if(TrailGeometry.needsLoopCleaning(track))cleaning=TrailGeometry.cleanLoopTrack(track);
+    let simplified=cleaning.points,deviation=0,tolerance=null;
+    if(simplified.length>250){
       tolerance=Number($('#gpx-tolerance').value);if(!Number.isFinite(tolerance)||tolerance<=0)throw Error('Simplification tolerance must be greater than 0 meters.');
-      const result=TrailGeometry.simplifyTrack(track,tolerance);simplified=result.points;deviation=result.maxDeviationMeters;
+      const result=TrailGeometry.simplifyTrack(simplified,tolerance);simplified=result.points;deviation=result.maxDeviationMeters;
       if(simplified.length>250)throw Error(`Simplification kept ${simplified.length} points, above the 250-point limit. Increase the tolerance (currently ${tolerance} m) and preview again.`);
     }
-    const corridor=TrailGeometry.bufferTrackRings(simplified,width);
-    const problem=TrailGeometry.validateRings(corridor.rings);
-    if(problem)throw Error(`${problem} Try a smaller half-width.`);
+    const buildCorridor=points=>{const value=TrailGeometry.bufferTrackRings(points,width),problem=TrailGeometry.validateRings(value.rings);if(problem)throw Error(problem);const guard=TrailGeometry.loopGuardState(value.rings);if(value.closed&&!guard.safe)throw Error('Inner-ring check failed: the middle classifies SAFE. Edit the corridor before saving.');return value;};
+    let corridor=null,lastError=cleaning.error||'';
+    if(!cleaning.error){try{corridor=buildCorridor(simplified);}catch(error){lastError=error.message;}}
+    if(!corridor){
+      for(const candidateTolerance of [2,3,5,8,10]){
+        try{const candidate=TrailGeometry.simplifyTrack(cleaning.points,candidateTolerance);if(candidate.points.length>250){lastError=`Simplification at ${candidateTolerance} m kept ${candidate.points.length} points, above the 250-point limit.`;continue;}const candidateCorridor=buildCorridor(candidate.points);simplified=candidate.points;deviation=candidate.maxDeviationMeters;tolerance=candidateTolerance;corridor=candidateCorridor;break;}catch(error){lastError=error.message;}
+      }
+    }
+    if(!corridor){const review=cleaning.error?`${cleaning.error} `:'';throw Error(`Could not prepare a valid corridor. ${review}Automatic simplification through 10 m failed: ${lastError}`);}
+    const kinkRecords=cleaning.removed.filter(item=>item.type==='kink'),kinkLength=kinkRecords.reduce((sum,item)=>sum+item.arcLengthM,0),closedGap=cleaning.removed.find(item=>item.type==='closed-gap'),cleaningSummary=`trimmed ${cleaning.trimmedStartPoints||0} start points / ${cleaning.trimmedEndPoints||0} end points, removed ${kinkRecords.length} kinks (total ${kinkLength.toFixed(2)} m)${closedGap?`; closed the ${closedGap.arcLengthM.toFixed(2)} m endpoint gap`:''}`;
+    gpxCleaningReport={summary:cleaningSummary,error:cleaning.error||''};
     gpxMetadata={gpx_file_name:file.name,gpx_point_count:originalCount,simplified_point_count:simplified.length,simplify_tolerance_m:tolerance,simplify_max_deviation_m:deviation,recorded_track_length_m:rawTrackLength,margin_m:width};
-    gpxSummary=originalCount>250?`GPX simplified ${originalCount} → ${simplified.length} points using ${tolerance} m tolerance; measured maximum deviation ${deviation.toFixed(2)} m`:`GPX ${originalCount} points; no simplification needed`;
-    rings=corridor.rings;render();showGpxPreview(gpxMetadata,corridor.closed);updateMarginWarning();
+    gpxSummary=tolerance!==null?`GPX simplified ${originalCount} → ${simplified.length} points using ${tolerance} m tolerance; measured maximum deviation ${deviation.toFixed(2)} m`:`GPX ${originalCount} points; no simplification needed`;
+    rings=corridor.rings;render();showGpxPreview(gpxMetadata,corridor.closed,gpxCleaningReport);updateMarginWarning();
     const shape=corridor.closed?`closed loop: ${rings.length} rings; middle of the loop: OUTSIDE`:`open track: ${rings.length} ring`;
     const guard=updateLoopGuard();status(guard.checked&&!guard.safe?'Inner-ring check failed: the middle classifies SAFE. Edit the corridor before saving.':`${gpxSummary}. Corridor preview: ${shape}, ${width} m margin per side (${2*width} m total width). Review before saving.`);
   }catch(e){status(`GPX preview failed: ${e.message}`);}
