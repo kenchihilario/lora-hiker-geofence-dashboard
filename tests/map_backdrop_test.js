@@ -26,6 +26,19 @@ const api=vm.runInNewContext(`(()=>{${pure};return{readBackdrop,buildBackdropPat
   assert.equal(broken,null);
   console.log('PASS missing, empty, and broken local extracts fall back without throwing');
 
+  const visibilityStart=editor.indexOf('function setBackdropVisibility()'),visibilityEnd=editor.indexOf('\nconst hasCoordinates',visibilityStart),visibilityCode=editor.slice(visibilityStart,visibilityEnd);
+  class SvgGroupStub{constructor(){this.attributes=new Set(['hidden']);this.innerHTML='';}toggleAttribute(name,force){if(force)this.attributes.add(name);else this.attributes.delete(name);}hasAttribute(name){return this.attributes.has(name);}}
+  const makeVisibilityHarness=fetcher=>{const group=new SvgGroupStub(),toggleLabel={hidden:false},toggle={checked:false,closest:()=>toggleLabel},attribution={hidden:false};const $=selector=>({'#show-map':toggle,'#editor-backdrop':group,'#backdrop-attribution':attribution}[selector]);const ctx={console:{warn(){}},localStorage:{getItem:()=>null},fetch:fetcher,readBackdrop:api.readBackdrop,$};const harness=vm.runInNewContext(`(()=>{let backdrop=null;${visibilityCode};return{loadBackdrop,setBackdropVisibility,getBackdrop:()=>backdrop};})()`,ctx);return{...harness,group,toggle,toggleLabel,attribution};};
+  const featureCollection={type:'FeatureCollection',features:[{type:'Feature',properties:{kind:'building'},geometry:{type:'Polygon',coordinates:[[[121.0109,14.5979],[121.0111,14.5979],[121.0111,14.5981],[121.0109,14.5981],[121.0109,14.5979]]]}}]};
+  const visibility=makeVisibilityHarness(async url=>({ok:true,json:async()=>url.endsWith('.json')?{bounds}:featureCollection}));
+  await visibility.loadBackdrop('pup');
+  assert.equal(visibility.toggle.checked,true);assert.ok(visibility.getBackdrop());assert.equal(visibility.group.hasAttribute('hidden'),false,'Show map on removes hidden from the SVG group');
+  visibility.toggle.checked=false;visibility.setBackdropVisibility();assert.equal(visibility.group.hasAttribute('hidden'),true,'Show map off puts hidden back on the SVG group');
+  const missingVisibility=makeVisibilityHarness(async()=>({ok:false,status:404}));
+  await assert.doesNotReject(()=>missingVisibility.loadBackdrop('pup'));
+  assert.equal(missingVisibility.getBackdrop(),null);assert.equal(missingVisibility.group.hasAttribute('hidden'),true,'missing map files leave the group hidden');
+  console.log('PASS SVG backdrop visibility toggles its hidden attribute; missing maps stay hidden without errors');
+
   const valid=await api.readBackdrop(async url=>({ok:true,json:async()=>url.endsWith('.json')?{bounds}:{type:'FeatureCollection',features:[{type:'Feature',properties:{kind:'building'},geometry:{type:'Polygon',coordinates:[[[121.0109,14.5979],[121.0111,14.5979],[121.0111,14.5981],[121.0109,14.5981],[121.0109,14.5979]]]}},{type:'Feature',properties:{kind:'road'},geometry:{type:'LineString',coordinates:[[121.0105,14.598],[121.0115,14.598]]}},{type:'Feature',properties:{kind:'water'},geometry:{type:'LineString',coordinates:[[121.030,14.598],[121.031,14.598]]}},{type:'Feature',properties:{kind:'park'},geometry:null}]}}),'pup');
   assert.ok(valid);assert.equal(valid.features.length,3);
   const paths=api.buildBackdropPaths(valid.features);
