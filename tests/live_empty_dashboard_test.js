@@ -14,10 +14,14 @@ for (let i = open; i < source.length; i++) {
 if (end < 0) throw new Error('drawZone function did not close');
 const elements = new Map();
 const element = () => ({ innerHTML: '', textContent: '', attributes: {}, setAttribute(k, v) { this.attributes[k] = v; } });
-const polygon = element(), markers = element(), refs = element(), grid = element(), north = element(), scaleLabel = element();
-const svg = { attributes: {}, style:{values:{},setProperty(k,v){this.values[k]=v;}},getBoundingClientRect(){return{width:400,height:235};},setAttribute(k, v) { this.attributes[k] = v; }, querySelector(sel) { return ({ '#api-zone': polygon, '#api-markers': markers, '#api-reference-points': refs, '#map-grid': grid, '#map-north-scale': north })[sel] || null; } };
+const polygon = element(), markers = element(), refs = element(), edgeIndicators=element(),backdrop = element(),grid = element(), north = element(), scaleLabel = element();
+backdrop.attributes.hidden=true;backdrop.toggleAttribute=function(name,force){if(force)this.attributes[name]=true;else delete this.attributes[name];};
+const svg = { attributes: {}, style:{values:{},setProperty(k,v){this.values[k]=v;}},getBoundingClientRect(){return{width:400,height:235};},setAttribute(k, v) { this.attributes[k] = v; }, querySelector(sel) { return ({ '#api-zone': polygon, '#api-markers': markers, '#api-reference-points': refs,'#map-edge-indicators':edgeIndicators,'#api-backdrop':backdrop, '#map-grid': grid, '#map-north-scale': north })[sel] || null; } };
 elements.set('.trail-map', svg); elements.set('#map-scale-label', scaleLabel);
-const context = { TrailwatchMapLabels:{layout}, $: selector => elements.get(selector) || null, esc: value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]), timeAgo: seconds => seconds == null ? 'No report yet' : `${seconds} sec ago`, localTime: value => parseDatabaseUtc(value)?.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}) || '—' };
+const context = { mapBackdrop:null,mapBackdropSiteId:null,mapBackdropWarningShown:false,TrailwatchMapBackdrop:{backdropFitCorners:()=>[],buildBackdropPaths:()=>''},TrailwatchMapLabels:{layout}, $: selector => elements.get(selector) || null, esc: value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c]), timeAgo: seconds => seconds == null ? 'No report yet' : `${seconds} sec ago`, localTime: value => parseDatabaseUtc(value)?.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}) || '—' };
+const helperStart=source.indexOf('  function calculateMapBounds('),helperEnd=source.indexOf('  function drawZone(',helperStart);
+if(helperStart<0||helperEnd<0)throw new Error('dashboard map view helpers were not found');
+vm.runInNewContext(source.slice(helperStart,helperEnd),context);
 const drawZone = vm.runInNewContext(`(${source.slice(start, end).trim()})`, context);
 
 drawZone(null, [], [], [], { name: 'Mt. Balagbag', center: { latitude: 14.8243087, longitude: 121.1804131 } });
