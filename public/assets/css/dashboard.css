@@ -229,6 +229,11 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 .offline-pill:hover { border-color: #A9BCAF; background: var(--safe-tint); color: var(--safe-text); }
 
 .map-wrap, .editor-map-wrap { background-color: var(--map-bg); background-image: repeating-radial-gradient(ellipse at 18% 52%, transparent 0 24px, rgba(38,68,60,.035) 25px 26px, transparent 27px 43px), repeating-radial-gradient(ellipse at 82% 18%, transparent 0 37px, rgba(38,68,60,.025) 38px 39px, transparent 40px 58px); }
+#editor-backdrop image { opacity: .55; filter: saturate(.45) contrast(.88); pointer-events: none; }
+.map-backdrop-toggle { display: inline-flex !important; min-height: 36px; align-items: center; gap: 7px; margin: 0; color: var(--text-2) !important; font-size: 13px !important; font-weight: 600; white-space: nowrap; }
+.map-backdrop-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--green); cursor: pointer; }
+.map-legend #backdrop-attribution { margin-left: auto; color: var(--text-2); font-size: 12px; }
+#backdrop-attribution[hidden] { display: none; }
 .map-wrap { position: relative; height: 360px; overflow: hidden; }
 .trail-map { display: block; width: 100%; height: 100%; background: transparent; }
 .map-background { fill: transparent; }
@@ -361,7 +366,7 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 .editor-layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(340px, .9fr); gap: 16px; align-items: start; }
 .editor-map { min-width: 0; }
 .editor-map-wrap { position: relative; height: min(60vh, 590px); min-height: 430px; overflow: hidden; }
-#editor-svg { display: block; width: 100%; height: 100%; background: transparent; touch-action: none; }
+#editor-svg { display: block; width: 100%; height: 100%; overflow: hidden; background: transparent; touch-action: none; }
 #editor-svg .map-background { fill: transparent; }
 #editor-points { pointer-events: auto; }
 #editor-grid line { stroke: var(--map-grid); stroke-width: 1; vector-effect: non-scaling-stroke; }
@@ -371,7 +376,7 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 .edit-point:active { cursor: grabbing; }
 .edit-point circle { r: 11px; fill: var(--surface); stroke: var(--safe); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
 .edit-point:active circle { r: 13px; stroke: var(--safe-text); stroke-width: 4; }
-.edit-point text { fill: var(--safe-text); font: 700 10px/1 "Segoe UI", system-ui, sans-serif; text-anchor: middle; pointer-events: none; }
+.edit-point text { fill: var(--safe-text); font: 700 10px/1 "Segoe UI", system-ui, sans-serif; text-anchor: middle; paint-order: stroke; stroke: var(--surface); stroke-width: 3px; stroke-linejoin: round; pointer-events: none; }
 .editor-map-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 5px; color: #34443D; text-align: center; pointer-events: none; }
 .editor-map-empty strong { font-size: 16px; }
 .editor-map-empty span { color: #52615B; font-size: 13px; }

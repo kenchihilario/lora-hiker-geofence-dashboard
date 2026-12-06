@@ -3,13 +3,27 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // A safe zone is a list of rings. rings[0] is the outer edge; rings[1] (optional) is the inner edge of a
 // loop corridor, so the middle of the loop is NOT safe. An old single-ring zone is just rings=[[...]].
-let siteId='pup',site=null,zone=null,baseCamp=null,rings=[[]],view={lat0:0,lon0:0,minX:-100,maxX:100,minY:-100,maxY:100},drag=null,gpxSummary='',gpxMetadata=null,gpxCleaningReport=null;
+let siteId='pup',site=null,zone=null,baseCamp=null,backdrop=null,rings=[[]],view={lat0:0,lon0:0,minX:-100,maxX:100,minY:-100,maxY:100},drag=null,gpxSummary='',gpxMetadata=null,gpxCleaningReport=null;
 const status=m=>{const el=$('#editor-status');el.textContent=m;el.classList.toggle('is-loading',m==='Loading site and active polygon…');},siteSelect=$('#site-select'),svg=$('#editor-svg');
 const csrf=()=>document.cookie.split('; ').find(c=>c.startsWith('TRAILWATCH_CSRF='))?.split('=').slice(1).join('=')||'';
 const logout=()=>{const host=document.querySelector('.editor-head');if(!host||host.querySelector('.operator-logout'))return;const form=document.createElement('form');form.className='operator-logout';form.method='post';form.action='logout.php';form.innerHTML=`<input type="hidden" name="csrf_token" value="${csrf()}"><button type="submit">Sign out</button>`;host.append(form);};logout();
 const request=async(path,options={})=>{const r=await fetch(`api/${path}`,{cache:'no-store',...options,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf(),...(options.headers||{})}});const d=await r.json();if(r.status===401){location.href='login.php';throw Error(d.error||'Sign in again');}if(!r.ok)throw Error(d.error||`HTTP ${r.status}`);return d;};
 const project=p=>({x:(p.longitude-view.lon0)*Math.cos(view.lat0*Math.PI/180)*111320,y:(p.latitude-view.lat0)*110540});
 const screen=p=>{const q=project(p),w=800,h=520,pad=48,s=Math.min((w-2*pad)/(view.maxX-view.minX||1),(h-2*pad)/(view.maxY-view.minY||1));return{x:pad+(q.x-view.minX)*s,y:h-pad-(q.y-view.minY)*s};};
+function validBackdropBounds(metadata){const b=metadata?.bounds;return !!b&&[b.north,b.south,b.east,b.west].every(v=>Number.isFinite(Number(v)))&&Number(b.north)>Number(b.south)&&Number(b.east)>Number(b.west);}
+async function fetchBackdropMetadata(fetcher,url){try{const response=await fetcher(url,{cache:'no-store'});if(!response?.ok)return null;const metadata=await response.json();return validBackdropBounds(metadata)?metadata:null;}catch{return null;}}
+function backdropScreenBox(bounds){const nw=screen({latitude:Number(bounds.north),longitude:Number(bounds.west)}),se=screen({latitude:Number(bounds.south),longitude:Number(bounds.east)});return{x:nw.x,y:nw.y,width:se.x-nw.x,height:se.y-nw.y};}
+function setBackdropVisibility(){const visible=!!backdrop&&$('#show-map').checked;$('#editor-backdrop').hidden=!visible;$('#backdrop-attribution').hidden=!visible;}
+async function loadBackdrop(id){const toggle=$('#show-map'),toggleLabel=toggle.closest('label'),group=$('#editor-backdrop'),image=$('#editor-backdrop-image');toggleLabel.hidden=true;group.hidden=true;$('#backdrop-attribution').hidden=true;backdrop=null;image.removeAttribute('href');
+  if(!/^[a-z0-9_-]+$/.test(id))return;
+  const metadata=await fetchBackdropMetadata(fetch,`assets/maps/${id}.json`);if(!metadata)return;
+  const imageUrl=`assets/maps/${id}.png`;
+  let loaded=false;try{loaded=await new Promise(resolve=>{const probe=new Image();probe.onload=()=>resolve(true);probe.onerror=()=>resolve(false);probe.src=imageUrl;});}catch{return;}
+  if(!loaded)return;
+  backdrop={bounds:metadata.bounds};image.setAttribute('href',imageUrl);toggleLabel.hidden=false;
+  let saved=null;try{saved=localStorage.getItem(`trailwatch-map-visible:${id}`);}catch{}
+  toggle.checked=saved===null?true:saved==='1';setBackdropVisibility();
+}
 const hasCoordinates=v=>Number.isFinite(Number(v?.latitude))&&Number.isFinite(Number(v?.longitude))&&v.latitude!=null&&v.longitude!=null&&v.latitude!==''&&v.longitude!=='';
 const allVertices=()=>rings.flat();
 const label=(r,i)=>`${r===0?'':'H'}${i+1}`; // outer vertices 1,2,3...; inner (hole) vertices H1,H2,...
@@ -20,6 +34,7 @@ function fit(){
   if(!points.length&&site?.center)points.push(site.center);
   if(!points.length){view={lat0:0,lon0:0,minX:-100,maxX:100,minY:-100,maxY:100};return;}
   view.lat0=points[0].latitude;view.lon0=points[0].longitude;
+  if(backdrop){points.push({latitude:Number(backdrop.bounds.north),longitude:Number(backdrop.bounds.west)},{latitude:Number(backdrop.bounds.south),longitude:Number(backdrop.bounds.east)});}
   const m=points.map(project),pad=30;
   view.minX=Math.min(...m.map(p=>p.x))-pad;view.maxX=Math.max(...m.map(p=>p.x))+pad;
   view.minY=Math.min(...m.map(p=>p.y))-pad;view.maxY=Math.max(...m.map(p=>p.y))+pad;
@@ -27,6 +42,7 @@ function fit(){
 function renderMap(){
   fit();
   $('#editor-map-empty').hidden=allVertices().some(hasCoordinates);
+  if(backdrop){const box=backdropScreenBox(backdrop.bounds),image=$('#editor-backdrop-image');for(const[key,value]of Object.entries(box))image.setAttribute(key,String(value));}
   const grid=$('#editor-grid');grid.innerHTML='';
   const w=800,h=520,extentX=view.maxX-view.minX,extentY=view.maxY-view.minY,screenScale=Math.min((w-96)/(extentX||1),(h-96)/(extentY||1)),rect=svg.getBoundingClientRect?.()||{width:w,height:h},cssScale=Math.min((rect.width||w)/w,(rect.height||h)/h)||1,minGridStep=36/Math.max(screenScale*cssScale,Number.EPSILON),targetStep=Math.max(Math.max(extentX,extentY)/5,minGridStep),stepPower=10**Math.floor(Math.log10(Math.max(targetStep,1))),stepUnits=targetStep/stepPower,step=(stepUnits<=1?1:stepUnits<=2?2:stepUnits<=5?5:10)*stepPower;
   let lines='';
@@ -71,6 +87,7 @@ function showGpxPreview(meta,closed,cleaning=gpxCleaningReport){const ground=$('
 async function load(){
   const [sites,sz]=await Promise.all([request('sites'),request('safe-zone')]);
   siteId=sites.selected_site;site=sites.sites.find(s=>s.id===siteId);
+  await loadBackdrop(siteId);
   siteSelect.innerHTML=sites.sites.map(s=>`<option value="${esc(s.id)}" ${s.id===siteId?'selected':''}>${esc(s.display_name)}${s.is_rehearsal?' · UNSCORED REHEARSAL':''}</option>`).join('');
   zone=sz.safe_zone;
   baseCamp=(sz.network_nodes||[]).find(n=>n.node_type==='BASE_CAMP'&&n.latitude!=null&&n.longitude!=null)||null;
@@ -153,6 +170,7 @@ $('#preview-gpx').addEventListener('click',async()=>{
   }catch(e){status(`GPX preview failed: ${e.message}`);}
 });
 $('#gpx-width').addEventListener('input',updateMarginWarning);$('#ground-length').addEventListener('input',()=>{if(gpxMetadata)showGpxPreview(gpxMetadata,rings.length===2);});updateMarginWarning();
+$('#show-map').addEventListener('change',()=>{try{localStorage.setItem(`trailwatch-map-visible:${siteId}`,$('#show-map').checked?'1':'0');}catch{}setBackdropVisibility();});
 $('#save-zone').addEventListener('click',async()=>{
   const toSave=rings.filter(r=>r.length);
   const error=TrailGeometry.validateRings(toSave);if(error){status(error);return;}
