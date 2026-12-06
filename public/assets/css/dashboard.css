@@ -128,7 +128,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .local-note > span { margin-right: 5px; color: #A8CDB7; }
 .local-note small { display: block; margin: 4px 0 0 19px; color: var(--sidebar-muted); font-size: 12px; }
 .operator-logout { margin-top: 8px; }
-.operator-logout button { width: 100%; min-height: 40px; border: 1px solid #607B70; border-radius: 10px; background: transparent; color: var(--sidebar-text); cursor: pointer; }
+.sidebar-bottom .operator-logout button { width: 100%; min-height: 40px; border: 1px solid #607B70; border-radius: 10px; background: transparent; color: var(--sidebar-text); cursor: pointer; }
 
 .main-area { max-width: 1900px; min-height: 100vh; margin-left: 234px; padding: 0 30px 20px; }
 .topbar { display: flex; height: 62px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--border); }
@@ -349,7 +349,12 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 .editor-head h1 { margin: 0 0 3px; }
 .editor-head p { margin: 0; color: var(--muted); font-size: 14px; }
 .editor-head > a { white-space: nowrap; }
+.editor-head .operator-logout { flex: 0 0 auto; margin: 0 0 0 auto; }
+.editor-head .operator-logout button { min-height: 40px; padding: 8px 14px; border: 1px solid #74857B; border-radius: var(--radius-control); background: var(--surface); color: var(--text-2); font-size: 14px; font-weight: 600; cursor: pointer; }
+.editor-head .operator-logout button:hover { border-color: var(--green); background: var(--safe-tint); color: var(--safe-text); }
+.editor-head .operator-logout button:focus-visible { outline: 2px solid #4E8F78; outline-offset: 2px; }
 .editor-head label { display: grid; min-width: 170px; gap: 4px; color: var(--text-2); font-size: 13px; }
+#site-select { width: 100%; min-width: 0; min-height: 42px; padding: 8px 10px; border: 1px solid #AAB5AE; border-radius: var(--radius-control); background: var(--surface); color: var(--text); font: inherit; }
 .editor-status { margin: 0 0 14px; padding: 11px 13px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text-2); }
 .editor-status.is-loading { color: var(--muted); }
 .editor-layout { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(340px, .9fr); gap: 16px; align-items: start; }
@@ -363,9 +368,9 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 #editor-poly { fill: rgba(47,125,91,.12); fill-rule: evenodd; stroke: var(--safe); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
 .edit-point { cursor: grab; }
 .edit-point:active { cursor: grabbing; }
-.edit-point circle { fill: var(--surface); stroke: var(--safe); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
-.edit-point:active circle { r: 11; stroke: var(--safe-text); stroke-width: 4; }
-.edit-point text { fill: var(--safe-text); font: 700 12px/1 "Segoe UI", system-ui, sans-serif; text-anchor: middle; pointer-events: none; }
+.edit-point circle { r: 11px; fill: var(--surface); stroke: var(--safe); stroke-width: 2.5; vector-effect: non-scaling-stroke; }
+.edit-point:active circle { r: 13px; stroke: var(--safe-text); stroke-width: 4; }
+.edit-point text { fill: var(--safe-text); font: 700 10px/1 "Segoe UI", system-ui, sans-serif; text-anchor: middle; pointer-events: none; }
 .editor-map-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 5px; color: #34443D; text-align: center; pointer-events: none; }
 .editor-map-empty strong { font-size: 16px; }
 .editor-map-empty span { color: #52615B; font-size: 13px; }
@@ -385,8 +390,21 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 .vertex-table-wrap { max-height: 250px; border: 1px solid var(--border); border-radius: 9px; }
 .editor-buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .editor-buttons .button-primary { flex: 1; }
+.vertex-table button[data-delete] { display: inline-grid; width: 30px; min-width: 30px; min-height: 30px; place-items: center; padding: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text-2); font-size: 17px; line-height: 1; cursor: pointer; }
+.vertex-table button[data-delete]:hover { border-color: #D5A294; background: var(--clay-tint); color: var(--clay-text); }
+.vertex-table button[data-delete]:focus-visible { outline: 2px solid #4E8F78; outline-offset: 2px; }
 .gpx-card > label { margin: 10px 0; }
-.gpx-card > button { width: 100%; }
+.gpx-card > button { width: 100%; min-height: 42px; padding: 8px 12px; border: 1px solid #74857B; border-radius: var(--radius-control); background: transparent; color: var(--text-2); font: inherit; font-weight: 600; cursor: pointer; }
+.gpx-card > button:hover { border-color: var(--green); background: var(--safe-tint); color: var(--safe-text); }
+.gpx-card > button:focus-visible { outline: 2px solid #4E8F78; outline-offset: 2px; }
+.gpx-card input[type="file"] { min-height: 42px; padding: 4px 7px; border: 1px solid #AAB5AE; border-radius: var(--radius-control); background: var(--surface); color: var(--text); font: inherit; }
+.gpx-card input[type="file"]::file-selector-button { min-height: 32px; margin-right: 9px; padding: 5px 10px; border: 1px solid #74857B; border-radius: 7px; background: var(--surface-2); color: var(--text-2); font: inherit; cursor: pointer; }
+.gpx-card input[type="file"]::file-selector-button:hover { border-color: var(--green); background: var(--safe-tint); color: var(--safe-text); }
+.gpx-card input[type="file"]:focus-visible { outline: 2px solid #4E8F78; outline-offset: 2px; }
+.gpx-card #preview-gpx { border-color: #74857B; background: transparent; color: var(--text-2); }
+.gpx-card #preview-gpx:hover { border-color: var(--green); background: var(--safe-tint); color: var(--safe-text); }
+.polygon-card #save-zone { border-color: #356B55; background: var(--green); color: #FFFFFF; }
+.polygon-card #save-zone:hover { border-color: #2F624F; background: #356B55; color: #FFFFFF; }
 .gpx-preview { margin-top: 12px; padding: 16px; border: 1px solid #C7DDD0; border-radius: 10px; background: var(--safe-tint); }
 .gpx-preview h3 { margin: 0 0 8px; color: var(--safe-text); font-size: 15px; }
 .gpx-preview dl, .saved-zone-metadata dl { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; margin: 0; }
@@ -462,6 +480,9 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
   .main-area { padding-right: 40px; padding-left: 40px; }
   .map-wrap { height: 400px; }
   .attention-stack { grid-template-columns: minmax(0, 1fr) minmax(360px, .7fr); }
+}
+@media (min-width: 1100px) {
+  .editor-map { position: sticky; top: 18px; align-self: start; max-height: calc(100vh - 36px); overflow-y: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
