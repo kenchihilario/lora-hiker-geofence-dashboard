@@ -441,6 +441,10 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 .settings-card > p { color: var(--text-2); }
 .settings-card hr { margin: 16px 0; border: 0; border-top: 1px solid var(--border); }
 .registry-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: end; }
+.base-location-tools { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.base-location-tools[hidden] { display: none !important; }
+.base-location-tools > button { width: auto; }
+.base-location-tools > small, .base-location-tools > p { flex: 1 1 100%; margin: 0; }
 .registry-form > button, .registry-form > a { align-self: end; }
 .registry-form button[type="submit"], .settings-card button[type="submit"] { border-color: #356B55; background: var(--green); color: #FFFFFF; }
 .registry-form button[type="submit"]:hover, .settings-card button[type="submit"]:hover { border-color: #2F624F; background: #356B55; color: #FFFFFF; }

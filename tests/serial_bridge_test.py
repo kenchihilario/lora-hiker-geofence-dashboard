@@ -158,6 +158,131 @@ def test_serial_timeout_keeps_reader_alive() -> None:
           "serial reader skips an empty timeout read and yields the next U line")
 
 
+def test_base_status_reporting() -> None:
+    cases = {
+        "# BASE ready": "ONLINE",
+        "# listening... radio OK": "ONLINE",
+        "# RADIO PROBLEM: init failed": "OFFLINE",
+        "# RADIO RESTART FAILED": "OFFLINE",
+        "# RADIO NOT READY": "OFFLINE",
+        "# RADIO RESTARTED": "ONLINE",
+    }
+    check(all(bridge_module.base_status_from_line(line) == state for line, state in cases.items()),
+          "parses each base ready, listening, problem, restart-failed, not-ready, and restarted comment")
+    check(bridge_module.base_status_from_line("# unrelated boot message") is None
+          and bridge_module.base_status_from_line("U,H1,1,14.8,121,7,7,84,00000,DIRECT") is None,
+          "does not infer a base radio state from unrelated comments or uplinks")
+
+    now = [0.0]
+    posts: list[tuple[str, str, str]] = []
+    log = io.StringIO()
+    reporter = bridge_module.BridgeStatusReporter(lambda *values: posts.append(values), log, lambda: now[0])
+    reporter.start()
+    reporter.observe_line("# BASE ready\n")
+    reporter.observe_line("# BASE ready\n")
+    base_posts = [item for item in posts if item[0] == "BASE_CAMP"]
+    check(posts[0][:2] == ("SERIAL_BRIDGE", "ONLINE") and len(base_posts) == 1
+          and base_posts[0] == ("BASE_CAMP", "ONLINE", "# BASE ready"),
+          "posts bridge startup and base state transition once with original line details")
+    now[0] = 5.0
+    reporter.tick()
+    check(sum(item[0] == "SERIAL_BRIDGE" and item[1] == "ONLINE" for item in posts) == 2
+          and sum(item[0] == "BASE_CAMP" and item[1] == "ONLINE" for item in posts) == 2,
+          "refreshes online bridge and base states on the five-second interval")
+    now[0] = 6.0
+    reporter.observe_line("# RADIO PROBLEM: radio init failed\n")
+    reporter.observe_line("# RADIO PROBLEM: radio init failed\n")
+    check(sum(item[0] == "BASE_CAMP" and item[1] == "OFFLINE" for item in posts) == 1
+          and posts[-1][2] == "# RADIO PROBLEM: radio init failed",
+          "posts explicit base offline only on transition and preserves the original comment")
+    now[0] = 20.0
+    reporter.tick()
+    check(len([item for item in posts if item[0] == "CHECKPOINT"]) == 0,
+          "never posts checkpoint component status")
+    reporter.observe_line("# BASE ready" + (" x" * 130))
+    check(len(posts[-1][2]) <= 200, "truncates base diagnostic details to 200 characters")
+
+    silence_posts: list[tuple[str, str, str]] = []
+    silent_clock = [0.0]
+    silent = bridge_module.BridgeStatusReporter(lambda *values: silence_posts.append(values), io.StringIO(), lambda: silent_clock[0])
+    silent.start()
+    silent_clock[0] = 19.0
+    silent.tick()
+    check(not any(item[0] == "BASE_CAMP" for item in silence_posts), "does not mark base offline before 20 seconds of silence")
+    silent_clock[0] = 20.0
+    silent.tick()
+    silent_clock[0] = 22.0
+    silent.tick()
+    offline = [item for item in silence_posts if item[0] == "BASE_CAMP" and item[1] == "OFFLINE"]
+    check(offline == [("BASE_CAMP", "OFFLINE", "no output from base for 20 s")],
+          "posts base offline once after 20 seconds without output")
+    silent_clock[0] = 23.0
+    silent.observe_line("garbage boot line\n")
+    check(silence_posts[-1] == ("BASE_CAMP", "ONLINE", "garbage boot line"),
+          "returns base online when any serial output resumes after silence")
+
+
+def test_status_post_is_isolated_and_redacts_token() -> None:
+    token = "status-secret-token"
+    requested: list[tuple[str, str, dict[str, object] | None, dict[str, str]]] = []
+
+    class Response:
+        status = 200
+        def read(self) -> bytes:
+            return b'{"ok":true}'
+
+    class FakeConnection:
+        def __init__(self, _host: str, _port: int, timeout: float):
+            check(timeout == 1.5, "status requests use the bounded 1.5 second timeout")
+        def request(self, method: str, path: str, body: bytes | None, headers: dict[str, str]) -> None:
+            requested.append((method, path, json.loads(body) if body else None, headers))
+        def getresponse(self) -> Response:
+            return Response()
+        def close(self) -> None:
+            return
+
+    with patch.object(bridge_module.http.client, "HTTPConnection", FakeConnection):
+        ok = bridge_module._post_component_status("127.0.0.1", 8000, "/api", token, "SERIAL_BRIDGE", "ONLINE", "bridge started", io.StringIO())
+    check(ok and requested[0][0:3] == ("POST", "/api/bridge/status", {
+        "component": "SERIAL_BRIDGE", "state": "ONLINE", "details": "bridge started",
+    }) and requested[0][3]["X-Bridge-Token"] == token, "posts status to the authenticated bridge status route")
+
+    class BrokenConnection:
+        def __init__(self, *_args: object, **_kwargs: object):
+            raise OSError(f"offline {token}")
+
+    failure_log = io.StringIO()
+    with patch.object(bridge_module.http.client, "HTTPConnection", BrokenConnection):
+        reporter = bridge_module.BridgeStatusReporter(
+            lambda component, state, details: bridge_module._post_component_status(
+                "127.0.0.1", 8000, "/api", token, component, state, details, failure_log
+            ), failure_log,
+        )
+        reporter.start()
+    check("bridge status post failed" in failure_log.getvalue() and token not in failure_log.getvalue(),
+          "status posting catches errors, logs a short message, and never prints the token")
+
+    class IngestResponse:
+        status = 201
+        def read(self) -> bytes:
+            return b'{"ok":true,"duplicate":true,"command":null}'
+
+    class IngestConnection:
+        def __init__(self) -> None:
+            self.paths: list[str] = []
+        def request(self, _method: str, path: str, **_kwargs: object) -> None:
+            self.paths.append(path)
+        def getresponse(self) -> IngestResponse:
+            return IngestResponse()
+        def close(self) -> None:
+            return
+
+    ingest_connection = IngestConnection()
+    _process_line("U,H1,15,14.8,121.0,7.5,7,84,00000,DIRECT\n", ingest_connection, "/api", "BASE", token, lambda _line: None, io.StringIO())
+    check("/api/bridge/ingest" in ingest_connection.paths,
+          "uplink ingest continues independently after a status-post failure")
+
+
 def test_bridge_config_and_port_listing() -> None:
     with tempfile.TemporaryDirectory() as temp_dir:
         config_path = Path(temp_dir) / "bridge.json"
@@ -768,6 +893,8 @@ def test_local_stub_end_to_end() -> None:
                     }
             elif self.path.startswith("/api/commands/") and self.path.endswith("/status"):
                 status, response = 200, {"ok": True, "status": "SENT_TO_BASE"}
+            elif self.path == "/api/bridge/status":
+                status, response = 200, {"ok": True}
             else:
                 status, response = 404, {"error": "not found"}
             encoded = json.dumps(response).encode("utf-8")
@@ -786,6 +913,10 @@ def test_local_stub_end_to_end() -> None:
         env["TRAILWATCH_BRIDGE_TOKEN"] = token
         uplinks = "\n".join([
             "# ignored comment",
+            "# BASE ready",
+            "# listening... radio OK",
+            "# RADIO PROBLEM: radio initialization failed",
+            "# RADIO RESTARTED",
             "U,H1,1,14.8,121.0,7.5,7,84,00001,DIRECT",
             "U,H1,2,14.8,121.0,7.5,7,84,00001,DIRECT",
             "U,H1,3,14.8,121.0,7.5,7,84,00001,DIRECT",
@@ -814,6 +945,8 @@ def test_local_stub_end_to_end() -> None:
                   if path == "/api/bridge/ingest"]
         statuses = [(path, body, sent_token) for path, body, sent_token in recorded
                     if path.startswith("/api/commands/") and path.endswith("/status")]
+        component_statuses = [(path, body, sent_token) for path, body, sent_token in recorded
+                              if path == "/api/bridge/status"]
         check(len(ingest) == 10 and len(statuses) == 4,
               f"bridge continues after HTTP 400/401/409/422/500; command statuses follow normal and duplicate-SOS D lines ({len(ingest)} ingest, {len(statuses)} statuses, {[r[0] for r in recorded]!r})")
         check(all(sent_token == token for _, _, sent_token in recorded), "bridge sends X-Bridge-Token header on API calls")
@@ -821,6 +954,18 @@ def test_local_stub_end_to_end() -> None:
               and set(ingest[0][1]) == {"uplink", "reception"}, "stub receives exact bridge JSON envelope")
         check(len(statuses) == 4 and all(body == {"status": "SENT_TO_BASE"} for _, body, _ in statuses),
               f"bridge reports SENT_TO_BASE after writing D line ({[r[1] for r in statuses]!r})")
+        check(any(body == {"component": "SERIAL_BRIDGE", "state": "ONLINE", "details": "serial bridge started"}
+                  for _, body, _ in component_statuses)
+              and any(body == {"component": "SERIAL_BRIDGE", "state": "OFFLINE", "details": "serial bridge stopped"}
+                      for _, body, _ in component_statuses),
+              "stdin bridge posts SERIAL_BRIDGE ONLINE on start and OFFLINE on exit")
+        check(any(body == {"component": "BASE_CAMP", "state": "ONLINE", "details": "# BASE ready"}
+                  for _, body, _ in component_statuses)
+              and any(body == {"component": "BASE_CAMP", "state": "OFFLINE", "details": "# RADIO PROBLEM: radio initialization failed"}
+                      for _, body, _ in component_statuses)
+              and any(body == {"component": "BASE_CAMP", "state": "ONLINE", "details": "# RADIO RESTARTED"}
+                      for _, body, _ in component_statuses),
+              "base diagnostics post ONLINE and OFFLINE transitions without forwarding comment lines")
         check(any(isinstance(body, dict) and body.get("reception", {}).get("path_type") == "CHECKPOINT_RELAY"
                   and body["reception"].get("checkpoint_id") == "CP1" for _, body, _ in ingest),
               "bridge sends checkpoint reception metadata on relay line")
@@ -834,6 +979,8 @@ def main() -> int:
     test_parser_and_contract()
     test_fake_generator()
     test_serial_timeout_keeps_reader_alive()
+    test_base_status_reporting()
+    test_status_post_is_isolated_and_redacts_token()
     test_bridge_config_and_port_listing()
     test_php_bridge_token_helper()
     test_launcher_first_run_setup()
