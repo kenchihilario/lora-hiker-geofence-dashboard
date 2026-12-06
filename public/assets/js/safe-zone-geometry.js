@@ -64,6 +64,87 @@ function bufferTrackRings(points,width){
 // Back-compatible: one flat outline (the outer ring only).
 function bufferTrack(points,width){return bufferTrackRings(points,width).rings[0];}
 
+// Proper segment intersections only: touching vertices are not treated as loops.
+function segmentIntersection(a,b,c,d){
+  const rx=b.x-a.x,ry=b.y-a.y,sx=d.x-c.x,sy=d.y-c.y,den=rx*sy-ry*sx;
+  if(Math.abs(den)<1e-9)return null;
+  const qx=c.x-a.x,qy=c.y-a.y,t=(qx*sy-qy*sx)/den,u=(qx*ry-qy*rx)/den,eps=1e-8;
+  if(t<-eps||t>1+eps||u<-eps||u>1+eps)return null;
+  return{x:a.x+t*rx,y:a.y+t*ry,t,u};
+}
+function segmentPairs(points,closed){
+  const f=frame(points),xy=points.map(f.toXY),n=xy.length,segments=closed?n:n-1,pairs=[];
+  for(let i=0;i<segments;i++)for(let j=i+1;j<segments;j++){
+    if(j===i+1||(closed&&i===0&&j===segments-1))continue;
+    const hit=segmentIntersection(xy[i],xy[(i+1)%n],xy[j],xy[(j+1)%n]);
+    if(hit)pairs.push({i,j,hit,xy,f});
+  }
+  return pairs;
+}
+const pointDistance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+function arcLength(points,start,end){let m=0;for(let i=start;i<end;i++)m+=pointDistance(points[i],points[i+1]);return m;}
+function kinkArc(points,candidate,closed){
+  const {i,j,hit,xy}=candidate,n=xy.length,atA={x:xy[i].x+(xy[(i+1)%n].x-xy[i].x)*hit.t,y:xy[i].y+(xy[(i+1)%n].y-xy[i].y)*hit.t},atB={x:xy[j].x+(xy[(j+1)%n].x-xy[j].x)*hit.u,y:xy[j].y+(xy[(j+1)%n].y-xy[j].y)*hit.u};
+  let forward=pointDistance(atA,xy[(i+1)%n]);
+  for(let k=i+1;k<j;k++)forward+=pointDistance(xy[k],xy[(k+1)%n]);
+  forward+=pointDistance(xy[j],atB);
+  if(!closed)return{arcLengthM:forward,cut:'forward',point:atA};
+  let total=0;for(let k=0;k<n;k++)total+=pointDistance(xy[k],xy[(k+1)%n]);
+  const reverse=Math.max(0,total-forward);
+  return forward<=reverse?{arcLengthM:forward,cut:'forward',point:atA}:{arcLengthM:reverse,cut:'reverse',point:atB};
+}
+function nearEndOverlap(points,limit){
+  const n=points.length;if(n<4)return null;
+  const f=frame(points),xy=points.map(f.toXY),pairs=segmentPairs(points,false),near=Math.max(3,Math.ceil((n-1)*.05)),candidates=[];
+  for(const p of pairs){if(p.i>near||p.j<(n-2-near))continue;
+    const hit={x:xy[p.i].x+(xy[p.i+1].x-xy[p.i].x)*p.hit.t,y:xy[p.i].y+(xy[p.i+1].y-xy[p.i].y)*p.hit.t};
+    let start=pointDistance(xy[p.i],hit);for(let k=0;k<p.i;k++)start+=pointDistance(xy[k],xy[k+1]);
+    let end=pointDistance(hit,xy[p.j+1]);for(let k=p.j+1;k<n-1;k++)end+=pointDistance(xy[k],xy[k+1]);
+    const arcLengthM=start+end;if(arcLengthM<=limit)candidates.push({...p,point:hit,arcLengthM});
+  }
+  candidates.sort((a,b)=>a.arcLengthM-b.arcLengthM);return candidates[0]||null;
+}
+function needsLoopCleaning(points){
+  checkPoints(points);const f=frame(points),xy=points.map(f.toXY),gap=pointDistance(xy[0],xy[xy.length-1]);
+  return gap<=15||segmentPairs(points,gap<CLOSE_M).length>0;
+}
+/** Remove only short crossing loops and close a near-loop. Existing points are never moved. */
+function cleanLoopTrack(input,options={}){
+  checkPoints(input);const kinkLimit=options.kinkLimitM??15,closureLimit=options.closureGapM??15;
+  if(!Number.isFinite(kinkLimit)||kinkLimit<0||!Number.isFinite(closureLimit)||closureLimit<0)throw new Error('loop-cleaning limits must be non-negative meters');
+  let points=input.slice(),removed=[],closed=false,trimmedStartPoints=0,trimmedEndPoints=0,error=null;
+  const initialFrame=frame(points),initialXY=points.map(initialFrame.toXY),gap=pointDistance(initialXY[0],initialXY[initialXY.length-1]);
+  closed=gap<CLOSE_M;
+  if(closed)points.pop();
+  const overlap=nearEndOverlap(points,kinkLimit);
+  if(overlap){
+    const intersection=overlap.f.toLL(overlap.point),i=overlap.i,j=overlap.j;
+    trimmedStartPoints=i+1;trimmedEndPoints=points.length-j-1;
+    points=[intersection,...points.slice(i+1,j+1),intersection];closed=true;
+    removed.push({type:'start-end-overlap',segments:[i,j],arcLengthM:overlap.arcLengthM,intersection:{latitude:intersection.latitude,longitude:intersection.longitude},trimmedStartPoints,trimmedEndPoints});
+  }else if(!closed&&gap<=closureLimit){
+    const first=points[0];points.push(first);closed=true;
+    removed.push({type:'closed-gap',segments:[0,Math.max(0,points.length-2)],arcLengthM:gap,intersection:{latitude:first.latitude,longitude:first.longitude}});
+  }
+  for(let pass=0;pass<Math.max(1,input.length*2);pass++){
+    const unique=closed&&points.length>1&&pointDistance(frame(points).toXY(points[0]),frame(points).toXY(points[points.length-1]))<1e-6?points.slice(0,-1):points;
+    if(unique.length<3)break;
+    const candidates=segmentPairs(unique,closed);if(!candidates.length)break;
+    const ranked=candidates.map(c=>({...c,...kinkArc(unique,c,closed)})).sort((a,b)=>a.arcLengthM-b.arcLengthM);
+    const small=ranked.find(c=>c.arcLengthM<=kinkLimit);
+    if(!small){const c=ranked[0];error=`Self-crossing between segments ${c.i} and ${c.j} encloses a ${c.arcLengthM.toFixed(2)} m arc, above the ${kinkLimit} m auto-clean limit; edit the track manually.`;break;}
+    const intersection=small.f.toLL(small.point),{i,j}=small;
+    if(closed){
+      if(small.cut==='forward')points=[intersection,...unique.slice(j+1),...unique.slice(0,i+1),intersection];
+      else points=[intersection,...unique.slice(i+1,j+1),intersection];
+    }else points=[...unique.slice(0,i+1),intersection,...unique.slice(j+1)];
+    removed.push({type:'kink',segments:[i,j],arcLengthM:small.arcLengthM,intersection:{latitude:intersection.latitude,longitude:intersection.longitude}});
+  }
+  const unique=closed&&points.length>1&&Math.hypot((points[0].latitude-points.at(-1).latitude)*M_LAT,(points[0].longitude-points.at(-1).longitude)*M_LON*Math.cos(points[0].latitude*Math.PI/180))<1e-6?points.slice(0,-1):points;
+  if(closed&&unique.length>=3)points=[...unique,unique[0]];
+  return{points,removed,closed,maxShiftM:0,trimmedStartPoints,trimmedEndPoints,...(error?{error}:{})};
+}
+
 // Haversine length for the original GPX points; this does not alter or simplify the track.
 function trackLengthMeters(points){
   checkPoints(points);const radius=6371008.8,rad=v=>v*Math.PI/180;let total=0;
@@ -127,5 +208,5 @@ function validateRings(rings){
   }
   return '';
 }
-return {bufferTrack,bufferTrackRings,simplifyTrack,trackLengthMeters,pointInRings,ringInteriorPoint,loopGuardState,validateRings};
+return {bufferTrack,bufferTrackRings,simplifyTrack,trackLengthMeters,pointInRings,ringInteriorPoint,loopGuardState,validateRings,needsLoopCleaning,cleanLoopTrack};
 });
