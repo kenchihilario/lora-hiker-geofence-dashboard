@@ -3,7 +3,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // A safe zone is a list of rings. rings[0] is the outer edge; rings[1] (optional) is the inner edge of a
 // loop corridor, so the middle of the loop is NOT safe. An old single-ring zone is just rings=[[...]].
-let siteId='pup',site=null,zone=null,baseCamp=null,backdrop=null,rings=[[]],view={lat0:0,lon0:0,minX:-100,maxX:100,minY:-100,maxY:100},drag=null,gpxSummary='',gpxMetadata=null,gpxCleaningReport=null;
+let siteId='pup',site=null,zone=null,baseCamp=null,backdrop=null,backdropWarningShown=false,rings=[[]],view={lat0:0,lon0:0,minX:-100,maxX:100,minY:-100,maxY:100},drag=null,gpxSummary='',gpxMetadata=null,gpxCleaningReport=null;
 const status=m=>{const el=$('#editor-status');el.textContent=m;el.classList.toggle('is-loading',m==='Loading site and active polygon…');},siteSelect=$('#site-select'),svg=$('#editor-svg');
 const csrf=()=>document.cookie.split('; ').find(c=>c.startsWith('TRAILWATCH_CSRF='))?.split('=').slice(1).join('=')||'';
 const logout=()=>{const host=document.querySelector('.editor-head');if(!host||host.querySelector('.operator-logout'))return;const form=document.createElement('form');form.className='operator-logout';form.method='post';form.action='logout.php';form.innerHTML=`<input type="hidden" name="csrf_token" value="${csrf()}"><button type="submit">Sign out</button>`;host.append(form);};logout();
@@ -11,7 +11,8 @@ const request=async(path,options={})=>{const r=await fetch(`api/${path}`,{cache:
 const project=p=>({x:(p.longitude-view.lon0)*Math.cos(view.lat0*Math.PI/180)*111320,y:(p.latitude-view.lat0)*110540});
 const screen=p=>{const q=project(p),w=800,h=520,pad=48,s=Math.min((w-2*pad)/(view.maxX-view.minX||1),(h-2*pad)/(view.maxY-view.minY||1));return{x:pad+(q.x-view.minX)*s,y:h-pad-(q.y-view.minY)*s};};
 function validBackdropBounds(metadata){const b=metadata?.bounds;return !!b&&[b.north,b.south,b.east,b.west].every(v=>Number.isFinite(Number(v)))&&Number(b.north)>Number(b.south)&&Number(b.east)>Number(b.west);}
-async function fetchBackdropJSON(fetcher,url){try{const response=await fetcher(url,{cache:'no-store'});if(!response?.ok)return null;return await response.json();}catch{return null;}}
+function warnBackdrop(file,reason){if(backdropWarningShown)return;backdropWarningShown=true;console.warn(`Safe-zone backdrop ${reason}: ${file}`);}
+async function fetchBackdropJSON(fetcher,url){try{const response=await fetcher(url,{cache:'no-store'});if(!response?.ok){warnBackdrop(url,`load failed${response?.status?` (HTTP ${response.status})`:''}`);return null;}try{return await response.json();}catch{warnBackdrop(url,'could not parse');return null;}}catch{warnBackdrop(url,'load failed');return null;}}
 function backdropFitCorners(bounds){return bounds?[{latitude:Number(bounds.north),longitude:Number(bounds.west)},{latitude:Number(bounds.south),longitude:Number(bounds.east)}]:[];}
 function backdropLines(geometry){const c=geometry?.coordinates;if(!Array.isArray(c))return[];if(geometry.type==='LineString')return[c];if(geometry.type==='MultiLineString'||geometry.type==='Polygon')return c;if(geometry.type==='MultiPolygon')return c.flat();return[];}
 function buildBackdropPaths(features){const kinds=['building','path','road','water','pitch','track','park'],paths=Object.fromEntries(kinds.map(kind=>[kind,[]]));
@@ -24,9 +25,9 @@ function buildBackdropPaths(features){const kinds=['building','path','road','wat
   }
   return kinds.filter(kind=>paths[kind].length).map(kind=>`<path class="backdrop-${kind}" fill-rule="evenodd" d="${paths[kind].join(' ')}"/>`).join('');
 }
-async function readBackdrop(fetcher,id){if(!/^[a-z0-9_-]+$/.test(id))return null;const [metadata,extract]=await Promise.all([fetchBackdropJSON(fetcher,`assets/maps/${id}.json`),fetchBackdropJSON(fetcher,`assets/maps/${id}.geojson`)]);if(!validBackdropBounds(metadata)||extract?.type!=='FeatureCollection'||!Array.isArray(extract.features))return null;const features=extract.features.filter(feature=>['building','path','road','water','pitch','track','park'].includes(feature?.properties?.kind)&&backdropLines(feature.geometry).some(line=>Array.isArray(line)&&line.length>=2&&line.every(point=>Array.isArray(point)&&point.length>=2&&Number.isFinite(Number(point[0]))&&Number.isFinite(Number(point[1])))));return features.length?{bounds:metadata.bounds,features}:null;}
+async function readBackdrop(fetcher,id){if(!/^[a-z0-9_-]+$/.test(id))return null;const [metadata,extract]=await Promise.all([fetchBackdropJSON(fetcher,`assets/maps/${id}.json`),fetchBackdropJSON(fetcher,`assets/maps/${id}.geojson`)]);if(!validBackdropBounds(metadata)){warnBackdrop(`assets/maps/${id}.json`,'has invalid bounds');return null;}if(extract?.type!=='FeatureCollection'||!Array.isArray(extract.features)){warnBackdrop(`assets/maps/${id}.geojson`,'has invalid feature data');return null;}const features=extract.features.filter(feature=>['building','path','road','water','pitch','track','park'].includes(feature?.properties?.kind)&&backdropLines(feature.geometry).some(line=>Array.isArray(line)&&line.length>=2&&line.every(point=>Array.isArray(point)&&point.length>=2&&Number.isFinite(Number(point[0]))&&Number.isFinite(Number(point[1])))));if(!features.length)warnBackdrop(`assets/maps/${id}.geojson`,'contains zero drawable features');return features.length?{bounds:metadata.bounds,features}:null;}
 function setBackdropVisibility(){const visible=!!backdrop&&$('#show-map').checked;$('#editor-backdrop').hidden=!visible;$('#backdrop-attribution').hidden=!visible;}
-async function loadBackdrop(id){const toggle=$('#show-map'),toggleLabel=toggle.closest('label'),group=$('#editor-backdrop');toggleLabel.hidden=true;group.hidden=true;$('#backdrop-attribution').hidden=true;backdrop=null;group.innerHTML='';
+async function loadBackdrop(id){backdropWarningShown=false;const toggle=$('#show-map'),toggleLabel=toggle.closest('label'),group=$('#editor-backdrop');toggleLabel.hidden=true;group.hidden=true;$('#backdrop-attribution').hidden=true;backdrop=null;group.innerHTML='';
   const loaded=await readBackdrop(fetch,id);if(!loaded)return;
   backdrop=loaded;toggleLabel.hidden=false;
   let saved=null;try{saved=localStorage.getItem(`trailwatch-map-visible:${id}`);}catch{}
@@ -50,7 +51,8 @@ function fit(){
 function renderMap(){
   fit();
   $('#editor-map-empty').hidden=allVertices().some(hasCoordinates);
-  $('#editor-backdrop').innerHTML=backdrop?buildBackdropPaths(backdrop.features):'';
+  const backdropMarkup=backdrop?buildBackdropPaths(backdrop.features):'';$('#editor-backdrop').innerHTML=backdropMarkup;
+  if(backdrop&&!backdropMarkup)warnBackdrop(`assets/maps/${siteId}.geojson`,'rendered zero features');
   setBackdropVisibility();
   const grid=$('#editor-grid');grid.innerHTML='';
   const w=800,h=520,extentX=view.maxX-view.minX,extentY=view.maxY-view.minY,screenScale=Math.min((w-96)/(extentX||1),(h-96)/(extentY||1)),rect=svg.getBoundingClientRect?.()||{width:w,height:h},cssScale=Math.min((rect.width||w)/w,(rect.height||h)/h)||1,minGridStep=36/Math.max(screenScale*cssScale,Number.EPSILON),targetStep=Math.max(Math.max(extentX,extentY)/5,minGridStep),stepPower=10**Math.floor(Math.log10(Math.max(targetStep,1))),stepUnits=targetStep/stepPower,step=(stepUnits<=1?1:stepUnits<=2?2:stepUnits<=5?5:10)*stepPower;
