@@ -28,7 +28,7 @@ function renderMap(){
   fit();
   $('#editor-map-empty').hidden=allVertices().some(hasCoordinates);
   const grid=$('#editor-grid');grid.innerHTML='';
-  const w=800,h=520,step=10**Math.floor(Math.log10(Math.max(view.maxX-view.minX,view.maxY-view.minY)/5||1));
+  const w=800,h=520,extentX=view.maxX-view.minX,extentY=view.maxY-view.minY,screenScale=Math.min((w-96)/(extentX||1),(h-96)/(extentY||1)),rect=svg.getBoundingClientRect?.()||{width:w,height:h},cssScale=Math.min((rect.width||w)/w,(rect.height||h)/h)||1,minGridStep=36/Math.max(screenScale*cssScale,Number.EPSILON),targetStep=Math.max(Math.max(extentX,extentY)/5,minGridStep),stepPower=10**Math.floor(Math.log10(Math.max(targetStep,1))),stepUnits=targetStep/stepPower,step=(stepUnits<=1?1:stepUnits<=2?2:stepUnits<=5?5:10)*stepPower;
   let lines='';
   for(let x=Math.ceil(view.minX/step)*step;x<=view.maxX;x+=step){
     const a=screen({latitude:view.lat0+view.minY/110540,longitude:view.lon0+x/(Math.cos(view.lat0*Math.PI/180)*111320)});
