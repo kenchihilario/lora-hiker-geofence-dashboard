@@ -208,6 +208,7 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 .connection em { color: var(--muted); font-size: 12px; font-style: normal; }
 .connection em::before { content: " "; }
 .api-error, .database-error { padding: 10px 13px; border: 1px solid #E7C1BC; border-radius: 10px; background: var(--ember-tint); color: var(--ember-text); font-size: 14px; }
+.notice-info { padding: 10px 13px; border: 1px solid #BFD2DC; border-radius: 10px; background: var(--lake-tint); color: var(--lake-text); font-size: 14px; }
 .database-check-inline { padding: 8px 11px; border-radius: 9px; background: var(--surface-2); color: var(--text-2); font-size: 13px; }
 .database-check-inline.api-error, .database-check-inline.database-error { border: 1px solid #E7C1BC; background: var(--ember-tint); color: var(--ember-text); }
 
@@ -441,6 +442,7 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 .crossings-table-wrap { max-height: 520px; margin-top: 12px; border: 1px solid var(--border); border-radius: 9px; }
 .crossings-table-wrap table { min-width: 900px; }
 .settings-card [role="status"] { color: var(--text-2); }
+.settings-card [role="status"].notice-info { color: var(--lake-text); }
 .settings-card label[hidden]{display:none!important}
 
 /* Settings form rhythm and page-header controls. */
