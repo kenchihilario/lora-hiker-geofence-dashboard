@@ -11,16 +11,24 @@ const request=async(path,options={})=>{const r=await fetch(`api/${path}`,{cache:
 const project=p=>({x:(p.longitude-view.lon0)*Math.cos(view.lat0*Math.PI/180)*111320,y:(p.latitude-view.lat0)*110540});
 const screen=p=>{const q=project(p),w=800,h=520,pad=48,s=Math.min((w-2*pad)/(view.maxX-view.minX||1),(h-2*pad)/(view.maxY-view.minY||1));return{x:pad+(q.x-view.minX)*s,y:h-pad-(q.y-view.minY)*s};};
 function validBackdropBounds(metadata){const b=metadata?.bounds;return !!b&&[b.north,b.south,b.east,b.west].every(v=>Number.isFinite(Number(v)))&&Number(b.north)>Number(b.south)&&Number(b.east)>Number(b.west);}
-async function fetchBackdropMetadata(fetcher,url){try{const response=await fetcher(url,{cache:'no-store'});if(!response?.ok)return null;const metadata=await response.json();return validBackdropBounds(metadata)?metadata:null;}catch{return null;}}
-function backdropScreenBox(bounds){const nw=screen({latitude:Number(bounds.north),longitude:Number(bounds.west)}),se=screen({latitude:Number(bounds.south),longitude:Number(bounds.east)});return{x:nw.x,y:nw.y,width:se.x-nw.x,height:se.y-nw.y};}
+async function fetchBackdropJSON(fetcher,url){try{const response=await fetcher(url,{cache:'no-store'});if(!response?.ok)return null;return await response.json();}catch{return null;}}
+function backdropFitCorners(bounds){return bounds?[{latitude:Number(bounds.north),longitude:Number(bounds.west)},{latitude:Number(bounds.south),longitude:Number(bounds.east)}]:[];}
+function backdropLines(geometry){const c=geometry?.coordinates;if(!Array.isArray(c))return[];if(geometry.type==='LineString')return[c];if(geometry.type==='MultiLineString'||geometry.type==='Polygon')return c;if(geometry.type==='MultiPolygon')return c.flat();return[];}
+function buildBackdropPaths(features){const kinds=['building','path','road','water','pitch','track','park'],paths=Object.fromEntries(kinds.map(kind=>[kind,[]]));
+  for(const feature of features||[]){const kind=feature?.properties?.kind;if(!paths[kind])continue;const geometry=feature.geometry,lines=backdropLines(geometry).filter(line=>Array.isArray(line)&&line.length>=2&&line.every(point=>Array.isArray(point)&&point.length>=2&&Number.isFinite(Number(point[0]))&&Number.isFinite(Number(point[1]))));if(!lines.length)continue;
+    const projected=lines.flatMap(line=>line.map(([longitude,latitude])=>project({longitude:Number(longitude),latitude:Number(latitude)})));
+    if(!projected.length||projected.some(point=>!Number.isFinite(point.x)||!Number.isFinite(point.y)))continue;
+    const xs=projected.map(p=>p.x),ys=projected.map(p=>p.y);if(Math.max(...xs)<view.minX||Math.min(...xs)>view.maxX||Math.max(...ys)<view.minY||Math.min(...ys)>view.maxY)continue;
+    const close=['Polygon','MultiPolygon'].includes(geometry.type),d=lines.map(line=>{const coords=line.map(([longitude,latitude])=>screen({longitude:Number(longitude),latitude:Number(latitude)}));if(coords.length<2)return'';return`M${coords.map(p=>`${p.x},${p.y}`).join(' L ')}${close?' Z':''}`;}).filter(Boolean).join(' ');
+    if(d)paths[kind].push(d);
+  }
+  return kinds.filter(kind=>paths[kind].length).map(kind=>`<path class="backdrop-${kind}" fill-rule="evenodd" d="${paths[kind].join(' ')}"/>`).join('');
+}
+async function readBackdrop(fetcher,id){if(!/^[a-z0-9_-]+$/.test(id))return null;const [metadata,extract]=await Promise.all([fetchBackdropJSON(fetcher,`assets/maps/${id}.json`),fetchBackdropJSON(fetcher,`assets/maps/${id}.geojson`)]);if(!validBackdropBounds(metadata)||extract?.type!=='FeatureCollection'||!Array.isArray(extract.features))return null;const features=extract.features.filter(feature=>['building','path','road','water','pitch','track','park'].includes(feature?.properties?.kind)&&backdropLines(feature.geometry).some(line=>Array.isArray(line)&&line.length>=2&&line.every(point=>Array.isArray(point)&&point.length>=2&&Number.isFinite(Number(point[0]))&&Number.isFinite(Number(point[1])))));return features.length?{bounds:metadata.bounds,features}:null;}
 function setBackdropVisibility(){const visible=!!backdrop&&$('#show-map').checked;$('#editor-backdrop').hidden=!visible;$('#backdrop-attribution').hidden=!visible;}
-async function loadBackdrop(id){const toggle=$('#show-map'),toggleLabel=toggle.closest('label'),group=$('#editor-backdrop'),image=$('#editor-backdrop-image');toggleLabel.hidden=true;group.hidden=true;$('#backdrop-attribution').hidden=true;backdrop=null;image.removeAttribute('href');
-  if(!/^[a-z0-9_-]+$/.test(id))return;
-  const metadata=await fetchBackdropMetadata(fetch,`assets/maps/${id}.json`);if(!metadata)return;
-  const imageUrl=`assets/maps/${id}.png`;
-  let loaded=false;try{loaded=await new Promise(resolve=>{const probe=new Image();probe.onload=()=>resolve(true);probe.onerror=()=>resolve(false);probe.src=imageUrl;});}catch{return;}
-  if(!loaded)return;
-  backdrop={bounds:metadata.bounds};image.setAttribute('href',imageUrl);toggleLabel.hidden=false;
+async function loadBackdrop(id){const toggle=$('#show-map'),toggleLabel=toggle.closest('label'),group=$('#editor-backdrop');toggleLabel.hidden=true;group.hidden=true;$('#backdrop-attribution').hidden=true;backdrop=null;group.innerHTML='';
+  const loaded=await readBackdrop(fetch,id);if(!loaded)return;
+  backdrop=loaded;toggleLabel.hidden=false;
   let saved=null;try{saved=localStorage.getItem(`trailwatch-map-visible:${id}`);}catch{}
   toggle.checked=saved===null?true:saved==='1';setBackdropVisibility();
 }
@@ -32,9 +40,9 @@ function fit(){
   const points=allVertices().filter(hasCoordinates);
   if(baseCamp)points.unshift(baseCamp);
   if(!points.length&&site?.center)points.push(site.center);
+  if(backdrop)points.push(...backdropFitCorners(backdrop.bounds));
   if(!points.length){view={lat0:0,lon0:0,minX:-100,maxX:100,minY:-100,maxY:100};return;}
   view.lat0=points[0].latitude;view.lon0=points[0].longitude;
-  if(backdrop){points.push({latitude:Number(backdrop.bounds.north),longitude:Number(backdrop.bounds.west)},{latitude:Number(backdrop.bounds.south),longitude:Number(backdrop.bounds.east)});}
   const m=points.map(project),pad=30;
   view.minX=Math.min(...m.map(p=>p.x))-pad;view.maxX=Math.max(...m.map(p=>p.x))+pad;
   view.minY=Math.min(...m.map(p=>p.y))-pad;view.maxY=Math.max(...m.map(p=>p.y))+pad;
@@ -42,7 +50,8 @@ function fit(){
 function renderMap(){
   fit();
   $('#editor-map-empty').hidden=allVertices().some(hasCoordinates);
-  if(backdrop){const box=backdropScreenBox(backdrop.bounds),image=$('#editor-backdrop-image');for(const[key,value]of Object.entries(box))image.setAttribute(key,String(value));}
+  $('#editor-backdrop').innerHTML=backdrop?buildBackdropPaths(backdrop.features):'';
+  setBackdropVisibility();
   const grid=$('#editor-grid');grid.innerHTML='';
   const w=800,h=520,extentX=view.maxX-view.minX,extentY=view.maxY-view.minY,screenScale=Math.min((w-96)/(extentX||1),(h-96)/(extentY||1)),rect=svg.getBoundingClientRect?.()||{width:w,height:h},cssScale=Math.min((rect.width||w)/w,(rect.height||h)/h)||1,minGridStep=36/Math.max(screenScale*cssScale,Number.EPSILON),targetStep=Math.max(Math.max(extentX,extentY)/5,minGridStep),stepPower=10**Math.floor(Math.log10(Math.max(targetStep,1))),stepUnits=targetStep/stepPower,step=(stepUnits<=1?1:stepUnits<=2?2:stepUnits<=5?5:10)*stepPower;
   let lines='';
