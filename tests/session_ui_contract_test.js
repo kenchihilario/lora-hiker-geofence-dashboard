@@ -55,4 +55,22 @@ check(settings.includes('Marker checks need migration 014') && settings.includes
 check(settings.includes('moved_count') && settings.includes('first_packet_at') && settings.includes('last_packet_at'), 'marker-check table renders moved count and averaged-window packet times');
 check(['position-error-panel','position-error-status','position-error-node','position-error-gate','position-error-tape-distance','position-error-stamp-inside','position-error-stamp-outside','position-error-inside-stamped','position-error-outside-stamped','position-error-save','position-error-table','position-error-rows','position-error-mean-signed','position-error-mean-absolute','position-error-largest-absolute','position-error-export'].every(id=>markup.includes(`id="${id}"`)) && settings.includes("request('clock-check')") && settings.includes('positionInsideStamp=clock.server_utc_now') && settings.includes("request('position-errors'") && settings.includes('type=position_errors&session_id='), 'Position error panel uses server-UTC stamps, Phase 2 API routes, export, table, and three labeled summaries');
 
+check(markup.includes('id="base-location-tools"') && markup.includes('id="use-computer-location"')
+  && markup.includes('id="computer-location-status"')
+  && markup.includes('Laptop location can be off by tens of metres or more. Check it on site before marking it verified.'),
+  'Base Camp location button, status line, and survey accuracy note exist in Settings');
+check(settings.includes("nodeForm?.elements.node_type?.addEventListener('change',syncBaseLocationVisibility)")
+  && settings.includes("nodeForm?.elements.node_type?.value!=='BASE_CAMP'"),
+  'computer location controls are visible only for the BASE_CAMP node type');
+const locationClickStart=settings.indexOf("computerLocationButton?.addEventListener('click',()=>{");
+const locationClickEnd=settings.indexOf("\n  });",locationClickStart);
+const locationClick=locationClickStart>=0&&locationClickEnd>locationClickStart?settings.slice(locationClickStart,locationClickEnd):'';
+check(locationClick.includes('getCurrentPosition') && locationClick.includes('enableHighAccuracy:true')
+  && locationClick.includes('timeout:15000') && locationClick.includes('.toFixed(6)')
+  && locationClick.includes('Not surveyed.'),
+  'computer location uses high accuracy, a 15-second timeout, six decimals, and an unsurveyed status');
+check(!locationClick.includes('is_verified') && !locationClick.includes('request(')
+  && !locationClick.includes('Save node') && settings.indexOf('getCurrentPosition')===locationClickStart+locationClick.indexOf('getCurrentPosition'),
+  'computer location does not verify, save, or run outside the button click');
+
 console.log('PASS session UI state, error, and safety copy contract');

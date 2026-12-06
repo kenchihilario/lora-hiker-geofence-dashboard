@@ -292,6 +292,120 @@ def _http_error_text(data: Mapping[str, object] | None, raw: str, token: str) ->
     return _safe_message(raw[:300] or "empty response", token)
 
 
+def base_status_from_line(line: str) -> str | None:
+    """Map known base-station diagnostic comments to a radio state."""
+    message = line.strip().upper()
+    if not message.startswith("#"):
+        return None
+    message = message[1:].strip()
+    if message.startswith("BASE READY") or message.startswith("LISTENING... RADIO OK") or message.startswith("RADIO RESTARTED"):
+        return "ONLINE"
+    if message.startswith(("RADIO PROBLEM", "RADIO RESTART FAILED", "RADIO NOT READY")):
+        return "OFFLINE"
+    return None
+
+
+def _post_component_status(
+    host: str,
+    port: int,
+    api_prefix: str,
+    token: str,
+    component: str,
+    state: str,
+    details: str,
+    log: TextIO,
+) -> bool:
+    """Best-effort status post, isolated from the persistent uplink connection."""
+    connection: http.client.HTTPConnection | None = None
+    try:
+        connection = http.client.HTTPConnection(host, port, timeout=1.5)
+        status, data, raw = _api_request(
+            connection,
+            f"{api_prefix}/bridge/status",
+            token,
+            "POST",
+            {"component": component, "state": state, "details": _safe_message(details[:200], token)},
+        )
+        if 200 <= status < 300 and data and data.get("ok"):
+            return True
+        error = _http_error_text(data, raw, token)
+        print(f"bridge status post failed ({component}): HTTP {status} {error[:120]}", file=log, flush=True)
+    except Exception as exc:
+        print(f"bridge status post failed ({component}): {_safe_message(exc, token)[:140]}", file=log, flush=True)
+    finally:
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+    return False
+
+
+class BridgeStatusReporter:
+    """Posts component state on transitions and lightweight periodic refreshes."""
+
+    def __init__(self, post: Callable[[str, str, str], object], log: TextIO, clock: Callable[[], float] = time.monotonic):
+        self.post = post
+        self.log = log
+        self.clock = clock
+        self.started_at = clock()
+        self.last_bridge_post = float("-inf")
+        self.last_base_post = float("-inf")
+        self.last_base_output = self.started_at
+        self.bridge_state: str | None = None
+        self.base_state: str | None = None
+        self.base_details = ""
+        self.silence_reported = False
+
+    def _send(self, component: str, state: str, details: str, now: float) -> None:
+        try:
+            self.post(component, state, details[:200])
+        except Exception:
+            print(f"bridge status post failed ({component})", file=self.log, flush=True)
+        if component == "SERIAL_BRIDGE":
+            self.bridge_state = state
+            self.last_bridge_post = now
+        else:
+            self.base_state = state
+            self.base_details = details[:200]
+            self.last_base_post = now
+
+    def start(self) -> None:
+        now = self.clock()
+        self.last_base_output = now
+        self._send("SERIAL_BRIDGE", "ONLINE", "serial bridge started", now)
+
+    def observe_line(self, raw_line: str | bytes) -> None:
+        now = self.clock()
+        if isinstance(raw_line, bytes):
+            line = raw_line.decode("utf-8", errors="replace")
+        else:
+            line = raw_line
+        original = line.rstrip("\r\n")[:200]
+        self.last_base_output = now
+        state = base_status_from_line(original)
+        if self.silence_reported:
+            self.silence_reported = False
+            if state != "OFFLINE":
+                self._send("BASE_CAMP", "ONLINE", original or "base output resumed", now)
+        if state is not None and (state != self.base_state or now - self.last_base_post >= 5):
+            self._send("BASE_CAMP", state, original, now)
+
+    def tick(self) -> None:
+        now = self.clock()
+        if now - self.last_bridge_post >= 5:
+            self._send("SERIAL_BRIDGE", "ONLINE", "serial bridge heartbeat", now)
+        if now - self.last_base_output >= 20:
+            if not self.silence_reported:
+                self.silence_reported = True
+                self._send("BASE_CAMP", "OFFLINE", "no output from base for 20 s", now)
+        elif self.base_state == "ONLINE" and now - self.last_base_post >= 5:
+            self._send("BASE_CAMP", "ONLINE", self.base_details, now)
+
+    def stop(self) -> None:
+        self._send("SERIAL_BRIDGE", "OFFLINE", "serial bridge stopped", self.clock())
+
+
 def _process_line(
     raw_line: str | bytes,
     connection: http.client.HTTPConnection,
@@ -381,7 +495,7 @@ def _process_line(
     print(f"node={node_id} seq={sequence} HTTP={ingest_status} D-line-ms={d_line_ms}{extra}", file=log, flush=True)
 
 
-def _serial_lines(port: str, baud: int) -> tuple[Iterable[bytes], object]:
+def _serial_lines(port: str, baud: int, on_idle: Callable[[], None] | None = None) -> tuple[Iterable[bytes], object]:
     # The firmware owner must confirm this default baud rate before hardware use.
     try:
         import serial  # type: ignore[import-not-found]  # loaded only for --port
@@ -394,6 +508,8 @@ def _serial_lines(port: str, baud: int) -> tuple[Iterable[bytes], object]:
             line = connection.readline()
             if line:
                 yield line
+            elif on_idle is not None:
+                on_idle()
 
     return lines(), connection
 
@@ -450,6 +566,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     serial_handle = None
+    status_reporter = BridgeStatusReporter(
+        lambda component, state, details: _post_component_status(
+            host, port, api_prefix, token, component, state, details, sys.stderr
+        ),
+        sys.stderr,
+    )
     try:
         if args.stdin:
                         
@@ -460,7 +582,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             try:
                 assert port_value is not None and baud_value is not None
-                serial_lines, serial_handle = _serial_lines(port_value, baud_value)
+                serial_lines, serial_handle = _serial_lines(port_value, baud_value, on_idle=status_reporter.tick)
             except (RuntimeError, OSError, ValueError) as exc:
                 print(f"serial bridge refused: {_safe_message(exc, token)}", file=sys.stderr)
                 return 2
@@ -473,6 +595,7 @@ def main(argv: list[str] | None = None) -> int:
         connection = http.client.HTTPConnection(host, port, timeout=1.5)
         try:
             print("serial bridge ready (local HTTP only)", file=sys.stderr, flush=True)
+            status_reporter.start()
             for raw_line in lines:
                 if isinstance(raw_line, bytes):
                     if not raw_line.endswith(b"\n") and raw_line.strip() and not raw_line.lstrip().startswith(b"#"):
@@ -482,9 +605,13 @@ def main(argv: list[str] | None = None) -> int:
                     print("rejected line: missing newline terminator", file=sys.stderr, flush=True)
                     continue
                 _process_line(raw_line, connection, api_prefix, args.base_id, token, write_downlink, sys.stderr)
+                if raw_line.strip():
+                    status_reporter.observe_line(raw_line)
+                status_reporter.tick()
         except KeyboardInterrupt:
             print("serial bridge stopped", file=sys.stderr, flush=True)
         finally:
+            status_reporter.stop()
             connection.close()
     finally:
         if serial_handle is not None:
