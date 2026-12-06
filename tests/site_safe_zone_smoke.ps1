@@ -19,6 +19,8 @@ if ($env:TRAILWATCH_SCRATCH_TEST -ne '1' -and (Test-Path -LiteralPath $modePath)
   catch { if ($_.Exception.Message -like 'REFUSED:*') { throw }; throw 'REFUSED: invalid mode file; refusing database tests.' }
 }
 $php = 'C:\xampp\php\php.exe'
+$dbHost = if ($env:DB_HOST) { $env:DB_HOST } else { '127.0.0.1' }
+$dbPort = if ($env:DB_PORT) { $env:DB_PORT } else { '3500' }
 $targetHost = ([uri]$BaseUrl).Host
 if ($targetHost -notin @('127.0.0.1','localhost','::1','[::1]')) { throw 'REFUSED: site smoke tests must target a loopback server.' }
 $runtime = Join-Path $root '.runtime'
@@ -36,7 +38,7 @@ function Api($path, $method='Get', $body=$null) {
 }
 $status = Api 'status'
 if (-not $status.test_database -or $status.active_mode -ne 'DEMO' -or $status.active_database -ne $Database) { throw 'REFUSED: site smoke test requires the configured disposable DEMO database.' }
-$zoneCountBefore = & $MySql -uroot $Database -N -e "SELECT COUNT(*) FROM safe_zones WHERE site_id='balagbag';"
+$zoneCountBefore = & $MySql "--host=$dbHost" "--port=$dbPort" -uroot $Database -N -e "SELECT COUNT(*) FROM safe_zones WHERE site_id='balagbag';"
 if ($LASTEXITCODE -ne 0) { throw 'Could not read the initial Balagbag polygon history count.' }
 $zoneCountBefore = [int]($zoneCountBefore | Select-Object -Last 1)
 $originalSite = (Api 'sites').selected_site
@@ -69,9 +71,9 @@ try {
   Write-Output 'PASS: Balagbag peak reference comes from supplied configuration'
 } finally {
   Api 'settings/site' 'Post' @{site_id=$originalSite} | Out-Null
-  & $MySql -uroot $Database -e "DELETE FROM safe_zone_vertices WHERE safe_zone_id IN (SELECT id FROM safe_zones WHERE site_id='balagbag' AND name='$testName'); DELETE FROM safe_zones WHERE site_id='balagbag' AND name='$testName';"
+  & $MySql "--host=$dbHost" "--port=$dbPort" -uroot $Database -e "DELETE FROM safe_zone_vertices WHERE safe_zone_id IN (SELECT id FROM safe_zones WHERE site_id='balagbag' AND name='$testName'); DELETE FROM safe_zones WHERE site_id='balagbag' AND name='$testName';"
   if ($LASTEXITCODE -ne 0) { throw 'Could not remove test polygon from disposable database.' }
-  $zoneCountAfter = & $MySql -uroot $Database -N -e "SELECT COUNT(*) FROM safe_zones WHERE site_id='balagbag';"
+  $zoneCountAfter = & $MySql "--host=$dbHost" "--port=$dbPort" -uroot $Database -N -e "SELECT COUNT(*) FROM safe_zones WHERE site_id='balagbag';"
   if ($LASTEXITCODE -ne 0 -or [int]($zoneCountAfter | Select-Object -Last 1) -ne $zoneCountBefore) { throw 'FAIL: Balagbag smoke test did not restore the polygon history count.' }
   Write-Output "PASS: Balagbag smoke cleanup restores polygon history count ($zoneCountAfter rows)"
 }

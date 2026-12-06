@@ -38,11 +38,13 @@ There is no frontend framework and no package manager for the app itself.
 
 ## Setup
 
-1. Copy `config.example.php` to `config.php`. The DEMO profile points at the disposable `hiker_dashboard_test_codex` database and LIVE points at `hiker_dashboard_live`. Set a different private bridge token for each in `bridge_tokens.demo` and `bridge_tokens.live`. Bridge callers send the active profile's token in `X-Bridge-Token`. Keep `config.php` and tokens out of git and out of screenshots.
+1. Copy `config.example.php` to `config.php`. The DEMO profile points at the disposable `hiker_dashboard_test_codex` database and LIVE points at `hiker_dashboard_live`. MariaDB defaults to `DB_HOST=127.0.0.1` and `DB_PORT=3500`; set either environment variable before starting PHP to override it. Normal dashboard/LIVE connections use only that configured port. Scratch/test setup tries 3500, then 3306, then 3307, reports each failed attempt and pins setup, tests, and cleanup to the port that worked. Set a different private bridge token for each in `bridge_tokens.demo` and `bridge_tokens.live`. Bridge callers send the active profile's token in `X-Bridge-Token`. Keep `config.php` and tokens out of git and out of screenshots.
 2. Create the databases (DEMO also gets the demo seed, LIVE gets the schema only):
 
    ```powershell
    $php = 'C:\xampp\php\php.exe'
+   $env:DB_HOST = '127.0.0.1'
+   $env:DB_PORT = '3500'
    & $php tools/setup_db.php --profile=demo
    & $php tools/setup_db.php --profile=live
    ```
@@ -70,6 +72,8 @@ There is no frontend framework and no package manager for the app itself.
 $php = 'C:\xampp\php\php.exe'
 & $php -S 127.0.0.1:8002 -t public public/router.php
 ```
+
+The read-only API health URL is `http://127.0.0.1:8002/api/status`. When the database is reachable it includes `database_connected: true`, `database_host`, and `database_port`. When it is not reachable it returns HTTP 503 with `database_connected: false` and an error naming the host, port, and MariaDB connection cause. The dashboard still marks the API offline and displays only clearly labelled illustrative demo data while DEMO is active; LIVE does not substitute demo data.
 
 Open `http://127.0.0.1:8002` (8000 also works, I just use 8002). Keep the server on `127.0.0.1`. Operator pages require a login and CSRF tokens, and the local-only guard is ON by default. Never expose this server to a LAN or the internet.
 
@@ -144,7 +148,7 @@ Windows PowerShell puts a BOM at the start of piped text, so the bridge reads st
 
 ### Launching the serial bridge
 
-On the first run, `Launch Bridge.bat` creates `data/bridge.json` from `data/bridge.example.json`. The example leaves `base_url` unset, so the launcher uses the dashboard port saved by `Launch Dashboard.bat`; start the dashboard first if no saved port is available. Check that `port` is the connected base-station serial port; if that COM port is absent, the launcher lists available ports and stops so you can edit `port`. The local `bridge.json` is git-ignored. The launcher reads the active DEMO/LIVE bridge token without displaying it, prints the selected mode, and asks you to type `LIVE` before starting in LIVE mode. Use `Launch Bridge.bat --list-ports` to list detected ports, or pass options such as `--port COM6 --baud 115200 --base-url http://127.0.0.1:8000/api` to override the file. The firmware owner must confirm the baud rate before hardware use.
+On the first run, `Launch Bridge.bat` creates `data/bridge.json` from `data/bridge.example.json`. The example leaves `base_url` unset, so the launcher uses the dashboard port saved by `Launch Dashboard.bat`; start the dashboard first if no saved port is available. Each interactive run lists serial ports and always asks you to choose a numbered entry; it never selects the saved port or a USB adapter automatically. The saved port is marked `(last used)` as a hint only. Your choice is saved back to `data/bridge.json` while preserving the baud and URL. Before starting, it briefly opens and closes the port. If Windows reports an access error, it looks only for existing `serial_bridge.py` Python processes, `serial-monitor`, and Arduino IDE processes, and asks separately before closing any group. Closing Arduino IDE may lose unsaved sketch changes. Unknown port holders cannot be detected; if the port remains busy, unplug and reconnect the ESP32, then choose again. Run `Launch Bridge.bat COM7` to explicitly use a present port without the menu, or `Launch Bridge.bat -NoPrompt` for scripts (it uses the saved port and requires it to be present; it never closes processes). The local `bridge.json` is git-ignored. The launcher reads the active DEMO/LIVE bridge token without displaying it, prints the selected mode, and asks you to type `LIVE` after showing the chosen port before starting in LIVE mode. Use `Launch Bridge.bat --list-ports` to list detected ports, or pass options such as `--baud 115200 --base-url http://127.0.0.1:8000/api` to override the file. The firmware owner must confirm the baud rate before hardware use.
 
 ## Simulator
 
@@ -191,7 +195,7 @@ Everything returns JSON except the CSV exports. Operator routes need the local l
 - Bridge: `POST /api/bridge/ingest`, `POST /api/bridge/status`, `POST /api/bridge/validate` (dry run, nothing saved), `GET /api/commands/pending`, `POST /api/commands/{id}/status`
 - CSV: `GET /api/export.csv?type=` with `packets`, `events`, `crossings`, `marker_checks`, or `position_errors` (the last three also need `session_id`). Each row has a source label: DEMO, REHEARSAL, TEST, BENCH, or REAL.
 
-Bridge errors: 400 for a bad field or unknown hiker or base, 401 for a bad token, 409 when there is no active session, 422 when LIVE rejects a demo or test packet. A duplicate sequence returns 201 with `duplicate: true` and no new command. The bridge sends `base_id` in the reception, not in the uplink.
+Bridge errors: 400 for a bad field or unknown hiker or base, 401 for a bad token, 409 when there is no active session, 422 when LIVE rejects a demo or test packet. A duplicate sequence returns 201 with `duplicate: true`; ordinary duplicates have no command, while a duplicate with emergency set returns `SOS_ACK` without adding another packet or emergency event. The bridge sends `base_id` in the reception, not in the uplink.
 
 ## Project layout
 

@@ -1,10 +1,41 @@
 <?php
 date_default_timezone_set('UTC');
 
+class DatabaseConnectionException extends RuntimeException {
+    public string $host;public int $port;
+    public function __construct(string $host,int $port,string $message,?Throwable $previous=null) { $this->host=$host;$this->port=$port;parent::__construct($message,0,$previous); }
+}
+function database_host(array $profile=[]): string {
+    $host=trim((string)(getenv('DB_HOST')?:($profile['db_host']??'127.0.0.1')));
+    return $host!==''?$host:'127.0.0.1';
+}
+function database_port(array $profile=[]): int {
+    $value=getenv('DB_PORT');if($value===false||$value==='')$value=$profile['db_port']??3500;
+    $port=filter_var($value,FILTER_VALIDATE_INT);
+    if($port===false||$port<1||$port>65535)throw new RuntimeException('DB_PORT must be an integer from 1 to 65535.');
+    return (int)$port;
+}
+function mysql_dsn_endpoint(string $dsn,string $host,int $port): string {
+    if(!str_starts_with($dsn,'mysql:'))return $dsn;
+    $parts=explode(';',substr($dsn,6));$hasHost=false;$hasPort=false;
+    foreach($parts as &$part){if(str_starts_with($part,'host=')){$part='host='.$host;$hasHost=true;}elseif(str_starts_with($part,'port=')){$part='port='.$port;$hasPort=true;}}unset($part);
+    if(!$hasHost)$parts[]='host='.$host;if(!$hasPort)$parts[]='port='.$port;
+    return 'mysql:'.implode(';',$parts);
+}
+function scratch_db_port_fallback_allowed(string $dsn): bool {
+    if(PHP_SAPI!=='cli'||getenv('TRAILWATCH_DB_PORT_LOCKED')==='1')return false;
+    if(preg_match('/(?:^|;)dbname=([^;]+)/',$dsn,$m))return $m[1]==='hiker_dashboard_test_codex'||preg_match('/^hiker_dashboard_scratch_[a-f0-9]+$/',$m[1])===1;
+    return getenv('TRAILWATCH_DB_PORT_FALLBACK')==='1';
+}
 function utc_pdo(string $dsn,string $user,string $password,array $options=[]): PDO {
-    $pdo=new PDO($dsn,$user,$password,$options);
-    $pdo->exec("SET time_zone = '+00:00'");
-    return $pdo;
+    $host=getenv('DB_HOST')?:'127.0.0.1';$port=database_port();
+    if(preg_match('/(?:^|;)host=([^;]+)/',substr($dsn,6),$m)&&!getenv('DB_HOST'))$host=$m[1];
+    if(preg_match('/(?:^|;)port=([0-9]+)/',substr($dsn,6),$m)&&!(getenv('DB_PORT')!==false&&getenv('DB_PORT')!==''))$port=(int)$m[1];
+    $fallback=scratch_db_port_fallback_allowed($dsn);$ports=$fallback?[3500,3306,3307]:[$port];$ports=array_values(array_unique($ports));$errors=[];static $reportedPort=false;
+    $pdoOptions=[PDO::ATTR_TIMEOUT=>2]+$options;if(defined('PDO::MYSQL_ATTR_CONNECT_TIMEOUT'))$pdoOptions[constant('PDO::MYSQL_ATTR_CONNECT_TIMEOUT')]=2;
+    foreach($ports as $attemptPort){try{$pdo=new PDO(mysql_dsn_endpoint($dsn,$host,$attemptPort),$user,$password,$pdoOptions);$pdo->exec("SET time_zone = '+00:00'");if($fallback){putenv('DB_PORT='.$attemptPort);$_ENV['DB_PORT']=(string)$attemptPort;if(!$reportedPort){fwrite(STDOUT,"MariaDB connected on port $attemptPort (scratch/test profile).\n");$reportedPort=true;}}return $pdo;}catch(PDOException $e){$detail="MariaDB connection failed at $host:$attemptPort: ".$e->getMessage();$errors[]=$detail;if($fallback)fwrite(STDERR,$detail."\n");}}
+    $message=$errors?implode('; ',$errors):"MariaDB connection failed at $host:$port.";
+    throw new DatabaseConnectionException((string)$host,(int)$port,$message);
 }
 
 function config(): array {
@@ -53,6 +84,7 @@ function disposable_test_profile_selected(): bool {
 function require_disposable_test_profile(): void {
     if(active_mode()==='LIVE')throw new RuntimeException('Tests are disabled while LIVE mode is active.');
     if(!disposable_test_profile_selected())throw new RuntimeException('Tests require the dedicated hiker_dashboard_test_codex DEMO profile.');
+    if(PHP_SAPI==='cli')putenv('TRAILWATCH_DB_PORT_FALLBACK=1');
 }
 function simulator_allowed(string $mode): bool { return $mode==='DEMO'; }
 function scratch_live_ingest_allowed(string $databaseName): bool {
@@ -66,7 +98,8 @@ function db(): PDO {
     static $connections=[]; $name=active_profile_name();
     if (!isset($connections[$name])) {
         $c=db_profile($name);
-        $connections[$name]=utc_pdo("mysql:host={$c['db_host']};dbname={$c['db_name']};charset=utf8mb4",$c['db_user'],$c['db_pass'],[
+        $host=database_host($c);$port=database_port($c);
+        $connections[$name]=utc_pdo("mysql:host=$host;port=$port;dbname={$c['db_name']};charset=utf8mb4",$c['db_user'],$c['db_pass'],[
             PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false,
         ]);
     }

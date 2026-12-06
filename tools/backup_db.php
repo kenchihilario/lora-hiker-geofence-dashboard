@@ -41,7 +41,7 @@ try {
     $dir = unique_backup_dir($backupRoot);
     $dumpPath = $dir . DIRECTORY_SEPARATOR . $dbName . '.sql';
     putenv('MYSQL_PWD=' . (string)($profile['db_pass'] ?? ''));
-    $command = [$mysqldump, '--host=' . (string)($profile['db_host'] ?? '127.0.0.1'), '--user=' . (string)($profile['db_user'] ?? 'root'), '--single-transaction', '--routines', '--triggers', '--databases', $dbName, '--result-file=' . $dumpPath];
+    $command = [$mysqldump, '--host=' . database_host($profile), '--port=' . database_port($profile), '--user=' . (string)($profile['db_user'] ?? 'root'), '--single-transaction', '--routines', '--triggers', '--databases', $dbName, '--result-file=' . $dumpPath];
     $pipes = [];
     $process = proc_open($command, [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']], $pipes, dirname(__DIR__));
     if (!is_resource($process)) throw new RuntimeException('Could not start mysqldump.');
