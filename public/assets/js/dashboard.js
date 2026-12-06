@@ -3,7 +3,7 @@
   const $$ = (s) => [...document.querySelectorAll(s)];
   const toast = $('#toast');
   let toastTimer;
-  let currentMapArgs=null;
+  let currentMapArgs=null,mapBackdrop=null,mapBackdropSiteId=null,mapBackdropWarningShown=false;
   const notify = (message) => { toast.textContent = message; toast.classList.add('visible'); clearTimeout(toastTimer); toastTimer=setTimeout(()=>toast.classList.remove('visible'),3500); };
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const csrf=()=>document.cookie.split('; ').find(c=>c.startsWith('TRAILWATCH_CSRF='))?.split('=').slice(1).join('=')||'';
@@ -15,26 +15,60 @@
   const rowBadge = r => [[r.is_demo,'DEMO'],[r.is_rehearsal,'REHEARSAL'],[r.test_mode,'TEST'],[r.is_bench,'BENCH']].filter(([flag])=>Number(flag)===1).map(([,label])=>`<span class="source-badge">${label}</span>`).join('');
   const eventHtml = e => { const kind=e.event_type||'EVENT', danger=e.severity==='CRITICAL'||kind==='OFF_TRAIL', warning=e.severity==='WARNING'; const cls=danger?'danger':warning?'warning':'neutral'; const meta=e.metadata_json?JSON.parse(e.metadata_json):{}; return `<article class="alert-item ${cls}"><span class="alert-icon">${danger?'!':warning?'!':'i'}</span><div class="alert-copy"><div class="alert-top"><strong>${esc(kind.replaceAll('_',' '))}${rowBadge(e)}</strong><time>${esc(localTime(e.created_at))}</time></div><div class="alert-hiker">${esc(e.node_id||'System')} · ${esc(e.severity)}</div><p>${esc(e.message)}${meta.latitude!=null?` · ${Number(meta.latitude).toFixed(5)}, ${Number(meta.longitude).toFixed(5)}`:''}</p>${e.resolved_at?'<span class="resolved-label">Acknowledged</span>':`<button class="text-action resolve-event" data-event-id="${e.id}">Acknowledge <span>→</span></button>`}</div></article>`; };
   const packetReceptionHtml = p => `<tr><td>${esc(localTime(p.received_at))}</td><td>${esc(p.node_id)} / ${esc(p.sequence_number)} ${rowBadge(p)}</td><td>${esc(p.received_by_node||'—')}</td><td>${p.relay_hop_delay_ms==null?'—':`${esc(p.relay_hop_delay_ms)} ms`}</td><td>${esc(p.route_type||'—')}</td><td>${Number(p.is_duplicate)===1?'Yes':'No'}</td><td>${esc([p.session_label,p.session_phase&&(p.session_phase==='BENCH'?'BENCH':p.session_phase.replace(/^PHASE/,'Phase ')),p.session_design&&`Design ${p.session_design}`,p.session_tester_code,p.session_test_point].filter(Boolean).join(' · ')||'—')}</td><td>${esc(p.intended_class||'—')}</td><td>${esc(p.point_source||'—')}</td><td>${esc(p.classification_matched||'—')}</td></tr>`;
-  function drawZone(zone,hikers,nodes=[],refs=[],site=null) {
+  function calculateMapBounds(points,{paddingRatio=null,minimumWidth=1000,minimumHeight=600}={}) {
+    const xs=points.map(point=>point.x),ys=points.map(point=>point.y),minX=Math.min(...xs),maxX=Math.max(...xs),minY=Math.min(...ys),maxY=Math.max(...ys),span=Math.max(maxX-minX,maxY-minY),pad=paddingRatio===null?0:Math.max(35,span*paddingRatio);
+    let width=Math.max(maxX-minX+pad*2,minimumWidth),height=Math.max(maxY-minY+pad*2,minimumHeight);
+    const aspect=800/470;if(width/height<aspect)width=height*aspect;else height=width/aspect;
+    const centerX=(minX+maxX)/2,centerY=(minY+maxY)/2;
+    return{minX:centerX-width/2,maxX:centerX+width/2,minY:centerY-height/2,maxY:centerY+height/2,centerX,centerY,width,height};
+  }
+  function mapViewBounds(allPoints,fitPoints,fitToSite,hasPolygon) {
+    return fitToSite&&fitPoints.length?calculateMapBounds(fitPoints,{paddingRatio:.08,minimumWidth:1,minimumHeight:1}):calculateMapBounds(allPoints,{paddingRatio:hasPolygon ? .14 : null,minimumWidth:hasPolygon?1:1000,minimumHeight:hasPolygon?1:600});
+  }
+  function edgeIndicatorLabel(hiker,center,project) {
+    const point=project(hiker),dx=point.x-center.x,dy=point.y-center.y,bearing=(Math.atan2(dx,dy)*180/Math.PI+360)%360,compass=['N','NE','E','SE','S','SW','W','NW'][Math.round(bearing/45)%8];
+    return`${hiker.node_id} · ${(Math.hypot(dx,dy)/1000).toFixed(1)} km ${compass}`;
+  }
+  function mapEdgePoint(target,center,plot) {
+    const dx=target.x-center.x,dy=target.y-center.y,tx=dx>0?(plot.right-center.x)/dx:dx<0?(plot.left-center.x)/dx:Infinity,ty=dy>0?(plot.bottom-center.y)/dy:dy<0?(plot.top-center.y)/dy:Infinity,t=Math.min(tx,ty);
+    return{x:center.x+dx*t,y:center.y+dy*t};
+  }
+  function setMapBackdropVisibility(visible) {
+    const shown=!!mapBackdrop&&!!visible,group=$('#api-backdrop'),attribution=$('#map-attribution');
+    group?.toggleAttribute('hidden',!shown);if(attribution)attribution.hidden=!shown;
+  }
+  async function loadMapBackdrop(siteId) {
+    if(siteId===mapBackdropSiteId)return mapBackdrop;
+    mapBackdropSiteId=siteId;mapBackdrop=null;mapBackdropWarningShown=false;
+    const group=$('#api-backdrop'),toggle=$('#show-map');group?.toggleAttribute('hidden',true);if(group)group.innerHTML='';
+    if(!siteId){if(toggle)toggle.checked=false;setMapBackdropVisibility(false);return null;}
+    const loaded=await TrailwatchMapBackdrop.readBackdrop(fetch,siteId,(file,reason)=>{if(!mapBackdropWarningShown){mapBackdropWarningShown=true;console.warn(`Dashboard map backdrop ${reason}: ${file}`);}});
+    mapBackdrop=loaded;
+    let saved=null;try{saved=localStorage.getItem(`trailwatch-map-visible:${siteId}`);}catch{}
+    if(toggle)toggle.checked=!!loaded&&(saved===null||saved==='1');
+    setMapBackdropVisibility(!!toggle?.checked);return mapBackdrop;
+  }
+  function drawZone(zone,hikers,nodes=[],refs=[],site=null,selectedSiteId=null) {
     const svg=$('.trail-map'); if(!svg)return;
-    currentMapArgs=[zone,hikers,nodes,refs,site];
-    const polygon=svg.querySelector('#api-zone'), markerLayer=svg.querySelector('#api-markers'), referenceLayer=svg.querySelector('#api-reference-points'), grid=svg.querySelector('#map-grid'), north=svg.querySelector('#map-north-scale');
+    selectedSiteId=selectedSiteId||site?.id||null;currentMapArgs=[zone,hikers,nodes,refs,site,selectedSiteId];
+    const polygon=svg.querySelector('#api-zone'), markerLayer=svg.querySelector('#api-markers'), referenceLayer=svg.querySelector('#api-reference-points'),edgeLayer=svg.querySelector('#map-edge-indicators'),backdropGroup=svg.querySelector('#api-backdrop'), grid=svg.querySelector('#map-grid'), north=svg.querySelector('#map-north-scale');
     const rings=Array.isArray(zone?.rings)&&zone.rings.length?zone.rings:(Array.isArray(zone?.vertices)&&zone.vertices.length?[zone.vertices]:[]);const vertices=rings.flat();
     const hasCoordinates=p=>p?.latitude!==null&&p?.latitude!==undefined&&p?.longitude!==null&&p?.longitude!==undefined&&p?.latitude!==''&&p?.longitude!==''&&Number.isFinite(Number(p.latitude))&&Number.isFinite(Number(p.longitude));
-    const valid=[...vertices,...hikers,...nodes,...refs,...(site?.center?[site.center]:[])].filter(hasCoordinates);
+    const valid=[...vertices,...hikers,...nodes,...refs,...(site?.center?[site.center]:[])].filter(hasCoordinates),backdropCorners=mapBackdrop?TrailwatchMapBackdrop.backdropFitCorners(mapBackdrop.bounds):[];
     const viewWidth=800,viewHeight=470;svg.setAttribute('viewBox',`0 0 ${viewWidth} ${viewHeight}`);
     const rect=svg.getBoundingClientRect?.()||{width:viewWidth,height:viewHeight},cssScale=Math.min((rect.width||viewWidth)/viewWidth,(rect.height||viewHeight)/viewHeight)||1;svg.style?.setProperty('--svg-css-scale',String(cssScale));
-    if(!valid.length){polygon.setAttribute('d','');markerLayer.innerHTML='';referenceLayer.innerHTML='';grid.innerHTML='';north.innerHTML='';const label=$('#map-scale-label');if(label)label.textContent='Local metric view · no positioned records';return;}
-    const baseCamp=nodes.find(n=>n.node_type==='BASE_CAMP'&&hasCoordinates(n)),origin=(baseCamp&&hasCoordinates(baseCamp)?baseCamp:null)||(hasCoordinates(site?.center)?site.center:null)||(hasCoordinates(vertices[0])?vertices[0]:valid[0]),lat0=Number(origin.latitude),lon0=Number(origin.longitude),cos=Math.cos(lat0*Math.PI/180);
+    if(!valid.length&&!mapBackdrop){polygon.setAttribute('d','');markerLayer.innerHTML='';referenceLayer.innerHTML='';edgeLayer.innerHTML='';backdropGroup.innerHTML='';backdropGroup.toggleAttribute('hidden',true);grid.innerHTML='';north.innerHTML='';const label=$('#map-scale-label');if(label)label.textContent='Local metric view · no positioned records';return;}
+    const baseCamp=nodes.find(n=>n.node_type==='BASE_CAMP'&&hasCoordinates(n)),origin=(baseCamp&&hasCoordinates(baseCamp)?baseCamp:null)||(hasCoordinates(site?.center)?site.center:null)||(hasCoordinates(vertices[0])?vertices[0]:valid[0]||backdropCorners[0]),lat0=Number(origin.latitude),lon0=Number(origin.longitude),cos=Math.cos(lat0*Math.PI/180);
     const project=p=>({x:(Number(p.longitude)-lon0)*cos*111320,y:(Number(p.latitude)-lat0)*110540});
-    const projected=valid.map(project),minDataX=Math.min(...projected.map(p=>p.x)),maxDataX=Math.max(...projected.map(p=>p.x)),minDataY=Math.min(...projected.map(p=>p.y)),maxDataY=Math.max(...projected.map(p=>p.y));
-    const hasPolygon=vertices.length>=3,pad=hasPolygon?Math.max(35,Math.max(maxDataX-minDataX,maxDataY-minDataY)*.14):0;
-    let width=Math.max(maxDataX-minDataX+pad*2,hasPolygon?1:1000),height=Math.max(maxDataY-minDataY+pad*2,hasPolygon?1:600);
-    const aspect=800/470;if(width/height<aspect)width=height*aspect;else height=width/aspect;
-    const centerX=(minDataX+maxDataX)/2,centerY=(minDataY+maxDataY)/2,viewMinX=centerX-width/2,viewMinY=centerY-height/2;
+    const projected=(valid.length?valid:backdropCorners).map(project),hasPolygon=vertices.length>=3,fitToSite=!!(mapBackdrop||hasPolygon)&&!$('#show-all-hikers')?.checked,fitPoints=[...vertices,...backdropCorners].filter(hasCoordinates),fitProjected=fitPoints.map(project);
+    const bounds=mapViewBounds(projected,fitProjected,fitToSite,hasPolygon);
+    const {minX:viewMinX,minY:viewMinY,centerX,centerY,width,height}=bounds;
+    const viewLabel=$('#map-fit-label');if(viewLabel)viewLabel.textContent=fitToSite?'Fit to site':'Wide view · all hikers';
     const plot={left:38,right:762,top:40,bottom:414},plotWidth=plot.right-plot.left,plotHeight=plot.bottom-plot.top;
     const scale=Math.min(plotWidth/width,plotHeight/height),drawWidth=width*scale,drawHeight=height*scale,offsetX=plot.left+(plotWidth-drawWidth)/2,offsetY=plot.top+(plotHeight-drawHeight)/2;
     const x=m=>offsetX+(m-viewMinX)*scale,y=m=>offsetY+drawHeight-(m-viewMinY)*scale;
+    const view={minX:viewMinX,maxX:viewMinX+width,minY:viewMinY,maxY:viewMinY+height},screen=p=>{const q=project(p);return{x:x(q.x),y:y(q.y)}};
+    backdropGroup.innerHTML=mapBackdrop?TrailwatchMapBackdrop.buildBackdropPaths(mapBackdrop.features,{project,screen,view}):'';setMapBackdropVisibility($('#show-map')?.checked);
     polygon.setAttribute('d',rings.filter(r=>r.length>=3).map(r=>'M'+r.map(project).map(p=>`${x(p.x)},${y(p.y)}`).join(' L ')+' Z').join(' '));
     const outside=hikers.some(h=>h.latitude!=null&&h.live_state==='OFF_TRAIL');polygon.setAttribute('class',outside?'zone-outside':'zone-safe');
     const niceStep=target=>{const power=Math.pow(10,Math.floor(Math.log10(Math.max(target,1)))),n=target/power;return(n<=1?1:n<=2?2:n<=5?5:10)*power;};
@@ -45,6 +79,7 @@
     const measureLabel=(value,fontPx)=>{if(!measureContext)return Array.from(value).length*fontPx*.72+3;const family=typeof getComputedStyle==='function'?getComputedStyle(svg).fontFamily:'sans-serif';measureContext.font=`700 ${fontPx}px ${family}`;return measureContext.measureText(value).width+3;};
     const marker=(p,label,kind,detail='')=>{const q=project(p),px=x(q.x),py=y(q.y),layout=TrailwatchMapLabels.layout(label,{x:px,y:py,width:viewWidth,height:viewHeight,scale:cssScale,fontPx:11,measureText:measureLabel});return `<g class="local-marker ${kind}" transform="translate(${px} ${py})"><circle r="7" vector-effect="non-scaling-stroke"/><text x="${layout.textX}" y="${layout.baseline}" text-anchor="${layout.anchor}" style="font-size:${layout.fontSize}px">${esc(layout.display)}</text><title>${esc(label)}${detail?` · ${esc(detail)}`:''}</title></g>`;};
     markerLayer.innerHTML=hikers.filter(h=>Number(h.is_enabled)!==0&&hasCoordinates(h)).map(h=>{const age=timeAgo(h.seconds_since_report),when=h.received_at?`${localTime(h.received_at)} · ${age}`:'No report';const type=h.link_state==='LINK_LOST'?'lost-marker':h.live_state==='OFF_TRAIL'?'outside-marker':'inside-marker';return marker(h,h.node_id,type,h.link_state==='LINK_LOST'?`Last report ${when} · heard by ${h.last_heard_by||'unknown node'}`:h.live_state);}).join('')+nodes.filter(n=>Number(n.is_enabled)!==0&&hasCoordinates(n)).map(n=>marker(n,`${n.display_name}${n.is_verified?'':' · UNSURVEYED'}`,n.node_type==='BASE_CAMP'?'base-marker':'checkpoint-marker',n.is_verified?'':'UNSURVEYED')).join('');
+    const centerScreen={x:x(centerX),y:y(centerY)};edgeLayer.innerHTML=fitToSite?hikers.filter(h=>Number(h.is_enabled)!==0&&hasCoordinates(h)).map(h=>{const q=project(h);if(q.x>=view.minX&&q.x<=view.maxX&&q.y>=view.minY&&q.y<=view.maxY)return'';const edge=mapEdgePoint({x:x(q.x),y:y(q.y)},centerScreen,plot),right=edge.x>=plot.right-2,left=edge.x<=plot.left+2,anchor=right?'end':left?'start':'middle',labelX=edge.x+(right?-8:left?8:0),labelY=Math.max(plot.top+14,Math.min(plot.bottom-4,edge.y-7));return`<g class="map-edge-indicator"><circle cx="${edge.x}" cy="${edge.y}" r="5"/><text x="${labelX}" y="${labelY}" text-anchor="${anchor}">${esc(edgeIndicatorLabel(h,{x:centerX,y:centerY},project))}</text></g>`;}).join(''):'';
     const unplaced=nodes.filter(n=>Number(n.is_enabled)!==0&&!hasCoordinates(n)).map(n=>`${n.display_name} · position unset`);if(unplaced.length)markerLayer.innerHTML+=`<text class="map-unplaced" x="48" y="76">${esc(unplaced.join(' · '))}</text>`;
     referenceLayer.innerHTML=refs.filter(r=>Number(r.is_enabled)!==0&&hasCoordinates(r)).map(r=>marker(r,`${r.label}${r.unsurveyed?' · UNSURVEYED':''}${Number(r.is_demo)?' (DEMO)':''}`,`reference-${String(r.point_type).toLowerCase()}`)).join('');
     const scaleMeters=niceStep(105/scale),scalePx=scaleMeters*scale,scaleX=58,scaleY=450;
@@ -73,7 +108,8 @@
       const packetRows=$('#packet-log-rows'); if(packetRows) packetRows.innerHTML=(packetLog.packets||[]).map(packetReceptionHtml).join('')||'<tr><td colspan="10" class="empty">No packet receptions recorded.</td></tr>';
       const phaseLabel=$('#dashboard-phase-mode'); if(phaseLabel){const mode=phase.phase_mode||'PHASE1';phaseLabel.textContent=`${mode==='PHASE2'?'Phase 2':mode.replace('PHASE','Phase ')} active`;phaseLabel.dataset.phaseMode=mode;}
       const noZone=$('#no-safe-zone');if(noZone)noZone.hidden=!!z.safe_zone;
-      drawZone(z.safe_zone, hikers, z.network_nodes || [], z.reference_points || [],z.site);
+      const selectedSiteId=z.selected_site||z.site?.id||null;await loadMapBackdrop(selectedSiteId);
+      drawZone(z.safe_zone, hikers, z.network_nodes || [], z.reference_points || [],z.site,selectedSiteId);
       renderConnections(st);
       const demo = st.active_mode==='DEMO';
       const visibleFlags=TrailwatchSourceFlags.labels([...hikers,...(ev.events||[]),...(packetLog.packets||[])]);
@@ -95,6 +131,8 @@
     }
   }
   $('#refresh-demo')?.addEventListener('click',()=>refresh().then(()=>notify('Dashboard refreshed from local API.')));
+  $('#show-map')?.addEventListener('change',()=>{try{if(mapBackdropSiteId)localStorage.setItem(`trailwatch-map-visible:${mapBackdropSiteId}`,$('#show-map').checked?'1':'0');}catch{}setMapBackdropVisibility($('#show-map').checked);if(currentMapArgs)drawZone(...currentMapArgs);});
+  $('#show-all-hikers')?.addEventListener('change',()=>{const label=$('#map-fit-label');if(label)label.textContent=$('#show-all-hikers').checked?'Wide view · all hikers':'Fit to site';if(currentMapArgs)drawZone(...currentMapArgs);});
   $('#storm-button')?.addEventListener('click',async()=>{const node=prompt('Enter Hiker Node ID (for example H1), or type ALL:');if(!node)return;const payload=node.toUpperCase()==='ALL'?{all:true}:{node_id:node.trim()};if(!confirm(`Arm STORM · TURN BACK for ${node.toUpperCase()}? It will repeat in reply slots after uplinks until received or cancelled.`))return;try{const r=await api('commands/storm-turn-back',{method:'POST',body:JSON.stringify({...payload,base_id:'BASE'})});notify(`Armed ${r.campaigns.length} campaign(s). Waiting for the next uplink.`);}catch(e){notify(`Campaign not armed: ${e.message}`);}});
   $('#cancel-storm-button')?.addEventListener('click',async()=>{const node=prompt('Enter Hiker Node ID to cancel, or type ALL:');if(!node)return;const payload=node.toUpperCase()==='ALL'?{all:true}:{node_id:node.trim()};if(!confirm(`Cancel active storm turn-back campaign(s) for ${node.toUpperCase()}?`))return;try{const r=await api('commands/storm-turn-back/cancel',{method:'POST',body:JSON.stringify(payload)});notify(`Cancelled ${r.cancelled_count} campaign(s).`);}catch(e){notify(`Could not cancel campaign: ${e.message}`);}});
   document.addEventListener('click',async e=>{const b=e.target.closest('.resolve-event');if(!b)return;if(!confirm('Acknowledge this dashboard event? The original event record will be retained.'))return;try{await api(`events/${b.dataset.eventId}/resolve`,{method:'POST',body:JSON.stringify({resolved_by:'local-operator'})});await refresh();notify('Event acknowledged.');}catch(err){notify(`Could not acknowledge: ${err.message}`);}});
