@@ -23,10 +23,11 @@ check(settings.includes('startButton.disabled=!data.session_schema_available'), 
 check(/id="no-active-session"/.test(index), 'dashboard markup has a no-active-session banner');
 check(/last reported[^`]*heartbeat/.test(dashboard), 'bridge tile wording distinguishes reported state from heartbeat age');
 check(/id="test-session-active"/.test(markup), 'Settings has an existing status element for session errors and success details');
-check(/<option value="BENCH">BENCH · Bench session<\/option>/.test(markup), 'Settings offers BENCH as a session phase');
+check(markup.includes('value="PHASE4"') && markup.includes('Phase 4 · La Mesa Eco Park, Quezon City') && markup.includes('Phase 3 · PUP campus walk · SIM removed') && markup.includes('name="test_site"'), 'Settings offers the four current study phase labels and a free-text test site');
 check(settings.includes('differs from dashboard phase') && settings.includes('phaseLabel(phaseMode)'), 'session phase mismatch warning names both phase values');
 check(settings.includes('Bench session switch is OFF') && settings.includes("activeMode==='LIVE'"), 'LIVE bench switch warning is non-blocking and phase-aware');
-check(settings.includes("value==='BENCH'?'BENCH'") && dashboard.includes('p.session_phase'), 'BENCH phase is formatted and exposed in packet rows');
+check(settings.includes('PHASE4:') && settings.includes('La Mesa Eco Park, Quezon City') && dashboard.includes('p.session_phase'), 'phase display includes the new Phase 4 label');
+check(dashboard.includes('sequence restarted: hiker may have rebooted, start a new session') && dashboard.includes('h.sequence_restart_warning'), 'dashboard displays the operator reboot warning when the API flags a sequence restart');
 for (const id of ['packet-annotation-panel','packet-annotation-summary','packet-annotation-mismatches','packet-annotation-range-form','annotation-session-id','annotation-node-id','annotation-sequence-from','annotation-sequence-to','annotation-intended-class','annotation-point-source','annotation-set-button','annotation-clear-button','packet-annotation-status']) {
   check(markup.includes(`id="${id}"`), `Settings annotation form includes #${id}`);
 }
@@ -60,15 +61,20 @@ check(markup.includes('id="base-location-tools"') && markup.includes('id="use-co
   && markup.includes('Laptop location can be off by tens of metres or more. Check it on site before marking it verified.'),
   'Base Camp location button, status line, and survey accuracy note exist in Settings');
 check(settings.includes("nodeForm?.elements.node_type?.addEventListener('change',syncBaseLocationVisibility)")
-  && settings.includes("nodeForm?.elements.node_type?.value!=='BASE_CAMP'"),
-  'computer location controls are visible only for the BASE_CAMP node type');
+  && settings.includes("!['BASE_CAMP','CHECKPOINT'].includes(nodeForm?.elements.node_type?.value)"),
+  'laptop location controls are available for Base Camp and Checkpoint node types');
 const locationClickStart=settings.indexOf("computerLocationButton?.addEventListener('click',()=>{");
 const locationClickEnd=settings.indexOf("\n  });",locationClickStart);
 const locationClick=locationClickStart>=0&&locationClickEnd>locationClickStart?settings.slice(locationClickStart,locationClickEnd):'';
 check(locationClick.includes('getCurrentPosition') && locationClick.includes('enableHighAccuracy:true')
   && locationClick.includes('timeout:15000') && locationClick.includes('.toFixed(6)')
-  && locationClick.includes('Not surveyed.'),
-  'computer location uses high accuracy, a 15-second timeout, six decimals, and an unsurveyed status');
+  && locationClick.includes('Not surveyed.') && locationClick.includes("nodePositionSource.value='LAPTOP_BROWSER'")
+  && locationClick.includes('nodePositionAccuracy.value=String(Number(position.coords.accuracy))')
+  && locationClick.includes('Accuracy is worse than 50 m'),
+  'laptop location records source and accuracy, warns above 50 m, and stays unsurveyed');
+check(settings.includes("position_source:'MANUAL'") || settings.includes("nodePositionSource.value='MANUAL'")
+  && settings.includes("nodePositionAccuracy.value=''") && markup.includes('name="position_accuracy_m"'),
+  'manual coordinate edits store manual source and clear browser accuracy');
 check(!locationClick.includes('is_verified') && !locationClick.includes('request(')
   && !locationClick.includes('Save node') && settings.indexOf('getCurrentPosition')===locationClickStart+locationClick.indexOf('getCurrentPosition'),
   'computer location does not verify, save, or run outside the button click');

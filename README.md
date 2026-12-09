@@ -7,7 +7,7 @@ I'm a Computer Engineering student, so this is a school project and not a finish
 ## What it does
 
 - Takes hiker position packets (latitude, longitude, GPS accuracy, satellites, battery, flags) and checks each one against a safe zone I record from a real GPX track.
-- Raises events for off-trail, SOS, link lost (no packet for 15 seconds), and storm turn-back, and queues one reply per packet (SOS first, then off-trail alert, then storm turn-back, then plain ACK).
+- Raises events for off-trail, SOS, link lost (no packet for 25 seconds), and storm turn-back, and queues one reply per packet (SOS first, then off-trail alert, then storm turn-back, then plain ACK).
 - Keeps every packet, every reception (direct or through a Checkpoint), and the command timestamps, and exports them to CSV for the thesis data sheets.
 - Has helper tools for the test phases in the paper: test sessions, crossings, marker checks, and position error checks.
 - Keeps DEMO data and LIVE data in two separate databases so test junk can never end up in real results.
@@ -16,13 +16,13 @@ I'm a Computer Engineering student, so this is a school project and not a finish
 
 Works and is tested on my machine (DEMO, no hardware):
 
-- The dashboard, API, database schema, and 15 migrations.
-- The full scratch test suite: 542 PASS, 0 FAIL at the last full run.
-- A laptop-side serial line bridge (`tools/serial_bridge.py`) with a fake ESP32 line generator. Its own tests give 27 PASS.
+- The dashboard, API, database schema, and 16 migration files in the repository (migration 016 is pending application to existing databases).
+- Full scratch suite: 581 PASS, 0 FAIL on 2026-12-09 against the disposable scratch database. This includes migration 016, PHASE4/test-site, node position provenance, and sequence-restart warning checks.
+- A laptop-side serial line bridge (`tools/serial_bridge.py`) with a fake ESP32 line generator. Its own Python suite gives 93 PASS / 0 FAIL on 2026-12-09 against fake serial and local stub HTTP objects.
 
 Not done yet:
 
-- The ESP32 firmware, the LoRa radio code, and the Android hiker phone app are not part of this project folder. I write the firmware myself and haven't started testing it on real boards yet.
+- The firmware source was not found in this checkout, and the Android hiker phone app is not part of this folder. The radio settings above are project-reported; real radio, phone, and board behavior is NOT VERIFIED here.
 - The bridge has never run on a real USB serial port. The 84 to 120 ms it logs is laptop-side only on localhost, so it is **not** a timing result for the paper.
 - The safe zone currently in LIVE is not my real walked lap. Base Camp and Checkpoint coordinates are not set yet.
 
@@ -49,7 +49,7 @@ There is no frontend framework and no package manager for the app itself.
    & $php tools/setup_db.php --profile=live
    ```
 
-3. Apply the migrations. There are fifteen (001 to 015), each one is recorded with a checksum, and it is safe to rerun:
+3. Apply the migrations. There are sixteen migration files (001 to 016), each recorded with a checksum; migration 016 is not yet applied to existing databases. For LIVE, back up first using the commands below:
 
    ```powershell
    & $php tools/migrate_db.php --profile=demo
@@ -91,7 +91,7 @@ Open `http://127.0.0.1:8002` (8000 also works, I just use 8002). Keep the server
 
 ## Test sessions and phases
 
-Every uplink is stamped with the active test session of the selected site. Without an active session the bridge gets HTTP 409 and nothing is stored. A session has a label, a phase (`PHASE1`, `PHASE2`, `PHASE3`, `BENCH`), a phone design (A or B), a tester code, and a test point. Starting a new session closes the previous one for that site. Duplicate sequences are checked per site, hiker, session, and sequence, so a rebooted counter can restart in a new session.
+Every uplink is stamped with the active test session of the selected site. Without an active session the bridge gets HTTP 409 and nothing is stored. A session records a label, a phase (`PHASE1` to `PHASE4`, plus legacy `BENCH`), phone design (A or B), tester code, free-text test site, and test point. The four phases are: Phase 1 bench (Base Camp and Hiker Node side by side); Phase 2 PUP oval; Phase 3 PUP campus walk with the SIM removed; Phase 4 La Mesa Eco Park, Quezon City (planned, SIM removed). Starting a new session closes the previous one for that selected database site. Duplicate sequences remain deduplicated per site, hiker, session, and sequence. After every hiker reboot, start a new session; the dashboard also warns when it sees a large backward sequence jump.
 
 Phase helpers I built for the paper:
 
@@ -104,6 +104,8 @@ A valid fix means accuracy of 10 m or better and at least 5 satellites. Times in
 
 ## Safe zones and GPX
 
+Mt. Balagbag GPX content is sample material, not the current test site.
+
 Record a GPX track with a phone app (I use OsmAnd) while walking the corridor, then open `/safe-zone`, choose the file locally, preview the corridor, and save it after checking it. Nothing is uploaded anywhere.
 
 - The margin is per side (5 to 50 m, default 10 m, with a warning below 10 m).
@@ -112,13 +114,15 @@ Record a GPX track with a phone app (I use OsmAnd) while walking the corridor, t
 - Points exactly on the boundary count as INSIDE.
 - Every save is a new version. This is generated geometry, not a survey.
 
-Only operator-supplied coordinates are in the site config, and they are marked UNSURVEYED. Real Base Camp and Checkpoint coordinates are entered in Settings and marked verified only after checking them on site.
+Only operator-supplied coordinates are in the site config, and they are marked UNSURVEYED. Real Base Camp and Checkpoint coordinates are entered in Settings and marked verified only after checking them on site. Settings records whether node coordinates were typed manually or filled from this laptop’s browser location, including the reported accuracy; readings worse than 50 m show a warning. The browser location never saves or marks coordinates verified by itself. The GPX file `data/gpx/Balagbag.gpx` is a sample, not the test site.
 
 ### Optional offline vector backdrop
 
 The safe-zone editor can show a local OpenStreetMap vector extract at `public/assets/maps/<site-id>.geojson` with matching bounds in `<site-id>.json`. The SVG is display-only; it does not change saved coordinates or corridor geometry, and the app never contacts a map server. Run `python tools/make_map_extract.py --site-id pup` to make one small extract around the raw PUP GPX tracks (40 m padding). It makes one Overpass data request with at most one retry and refuses an area over 1 km by 1 km. For a manual export from openstreetmap.org, choose Export > Manually select a different area, save as `tmp/pup.osm`, then run `python tools/make_map_extract.py --site-id pup --input tmp/pup.osm --out public/assets/maps`. The extract is limited to 300 KB. Give visible credit to © OpenStreetMap contributors and note the Open Database License (ODbL). This is a small one-time data extraction, not a tile download or bulk map download.
 
 ## Serial bridge (no hardware needed to try it)
+
+Current project notes specify an SX1278 (Ra-02) at 433 MHz, SF10 and 17 dBm, with hiker uplinks every 9 to 10 seconds. The base USB serial link is specified at 115200 baud. These are project-reported settings only: no `firmware/` directory or `.ino` source was present in this checkout when checked, and no real-board behavior is verified here.
 
 `tools/serial_bridge.py` reads text lines from the ESP32 over USB (or from stdin), posts each one to the bridge API, and writes one reply line back. `tools/fake_esp32.py` prints fake lines so I can test without boards. This line format is only for the USB link between the Base Camp ESP32 and the laptop. It is **not** the over-the-air packet.
 
@@ -140,7 +144,7 @@ D,node_id,sequence_answered,command_type
 
 The command types are `ACK`, `OFF_TRAIL_ALERT`, `SOS_ACK`, and `STORM_TURN_BACK`.
 
-The bridge reads the bridge token from the environment variable `TRAILWATCH_BRIDGE_TOKEN` and never prints it. It only accepts loopback `http://` URLs. Run `python tools\serial_bridge.py --help` for the options. The baud rate is not settled yet (115200 is a placeholder).
+The bridge reads the bridge token from the environment variable `TRAILWATCH_BRIDGE_TOKEN` and never prints it. It only accepts loopback `http://` URLs. Run `python tools\serial_bridge.py --help` for the options. The base USB baud rate is specified as 115200 in the current project notes; the real firmware link remains NOT VERIFIED here.
 
 A DEMO run needs an active test session first:
 
@@ -216,5 +220,5 @@ For the current detailed state of the project, see `docs/PROJECT_STATUS.md`. If 
 ## Notes
 
 - The alarm is an on-screen alert only. No sounder or physical alarm has been checked.
-- Command timestamps stop at the bridge's "sent" report, so they do not prove the hiker received anything. The 2 s and 15 s outcomes are not judged by the dashboard.
+- Command timestamps stop at the bridge's "sent" report, so they do not prove the hiker received anything. The 2 s downlink window and separate 15 s phone-side warning are not judged by the dashboard.
 - The paper is a reference and I did not change it. Where the code and the paper differ, the difference is noted in `docs/PROJECT_STATUS.md`.

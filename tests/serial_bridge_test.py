@@ -15,6 +15,7 @@ import tempfile
 import threading
 import contextlib
 import types
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -79,14 +80,34 @@ def test_parser_and_contract() -> None:
         "U,N1,65535,14.599700,121.003717,111.9,0,52,00001,DIRECT,-54,10.3",
         "U,N1,0,14.599702,121.003648,6.9,11,52,00001,DIRECT,-51,13.8",
     ]
+    relay_sample = "U,H2,14,14.8,121.0,7.5,7,84,00001,CHECKPOINT_RELAY,-90,8.5,CP1,-80,125"
     parsed_samples = [parse_uplink_line(line) for line in firmware_samples]
+    parsed_relay = parse_uplink_line(relay_sample)
     check([item["sequence_number"] for item in parsed_samples if item] == [1, 2, 65535, 0]
           and parsed_samples[1]["flags"]["emergency"] is True
           and parsed_samples[2]["gps_accuracy_m"] == 111.9
           and parsed_samples[2]["satellite_count"] == 0
           and parsed_samples[2]["rssi_dbm"] == -54
           and parsed_samples[2]["snr_db"] == 10.3,
-          "parses the final firmware samples including sequence wrap, SOS flag, weak fix, RSSI and SNR")
+          "parses the documented USB direct-line examples including sequence wrap, SOS flag, weak fix, RSSI and SNR")
+    check(parsed_relay is not None and parsed_relay["path_type"] == "CHECKPOINT_RELAY",
+          "parses the documented USB relay-line shape")
+    fixed_now = datetime(2026, 12, 9, 12, 0, 0, tzinfo=timezone.utc)
+    direct_envelopes = [build_ingest_payload(item, "BASE", fixed_now) for item in parsed_samples if item]
+    relay_envelope = build_ingest_payload(parsed_relay, "BASE", fixed_now) if parsed_relay else None
+    check([item["uplink"]["sequence_number"] for item in direct_envelopes] == [1, 2, 65535, 0]
+          and all(item["reception"]["path_type"] == "DIRECT" for item in direct_envelopes)
+          and all(item["reception"]["received_at"] == "2026-12-09 12:00:00" for item in direct_envelopes),
+          "direct sequence and wrap examples become the expected API envelopes")
+    check(relay_envelope is not None
+          and relay_envelope["uplink"]["node_id"] == "H2"
+          and relay_envelope["uplink"]["sequence_number"] == 14
+          and relay_envelope["reception"] == {
+              "base_id": "BASE", "path_type": "CHECKPOINT_RELAY",
+              "received_at": "2026-12-09 12:00:00", "rssi_dbm": -90,
+              "snr_db": 8.5, "checkpoint_id": "CP1",
+              "checkpoint_rssi_dbm": -80, "relay_hop_delay_ms": 125,
+          }, "relay USB line becomes the expected API uplink/reception envelope")
 
     rejects(lambda: parse_uplink_line("U,H1,1,14,121,7,7,84,00001\n"), "rejects incorrect field count")
     rejects(lambda: parse_uplink_line("U,H1,1,14,121,7,7,84,00x01,DIRECT\n"), "rejects malformed flags")
@@ -120,6 +141,9 @@ def test_parser_and_contract() -> None:
     ignored_log = io.StringIO()
     _process_line("D,H1,12,ACK\n", NoRequestConnection(), "/api", "BASE", "test-token", lambda _line: None, ignored_log)
     check(ignored_log.getvalue() == "ignored non-U line\n", "ignores non-U input with one short stderr note")
+    comment_log = io.StringIO()
+    _process_line("# base diagnostic only\n", NoRequestConnection(), "/api", "BASE", "test-token", lambda _line: None, comment_log)
+    check(comment_log.getvalue() == "", "silently ignores generic base debug comments without an ingest request")
     malformed_log = io.StringIO()
     _process_line("U,H1,bad\n", NoRequestConnection(), "/api", "BASE", "test-token", lambda _line: None, malformed_log)
     check(malformed_log.getvalue().startswith("rejected line: U line must contain"),

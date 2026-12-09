@@ -1,6 +1,9 @@
 <?php
 date_default_timezone_set('UTC');
 
+// SF10 reports every 9 to 10 s. 15 s is tight (one lost packet trips it).
+const HIKER_LINK_LOST_TIMEOUT_SECONDS = 25;
+
 class DatabaseConnectionException extends RuntimeException {
     public string $host;public int $port;
     public function __construct(string $host,int $port,string $message,?Throwable $previous=null) { $this->host=$host;$this->port=$port;parent::__construct($message,0,$previous); }

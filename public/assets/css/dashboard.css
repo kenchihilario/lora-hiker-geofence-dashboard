@@ -306,6 +306,7 @@ h1 { margin: 5px 0 4px; color: var(--text); font-family: "Iowan Old Style", Geor
 .empty { margin: 0; padding: 17px 15px; color: var(--muted); font-size: 14px; }
 
 .hiker-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+.sequence-restart-warning { margin: 0 0 12px; padding: 9px 11px; border: 1px solid #B5523B; border-radius: 8px; background: #F9EAE5; color: #743624; font-size: 13px; font-weight: 600; }
 .hiker-card { padding: 16px; border-bottom: 1px solid var(--border); background: var(--surface); }
 .hiker-card:last-child { border-bottom: 0; }
 .hiker-card:hover { background: #F1F4F0; }

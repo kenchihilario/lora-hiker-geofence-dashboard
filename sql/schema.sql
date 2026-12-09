@@ -25,6 +25,8 @@ CREATE TABLE IF NOT EXISTS network_nodes (
   latitude DECIMAL(10,7) NULL,
   longitude DECIMAL(10,7) NULL,
   is_verified TINYINT(1) NOT NULL DEFAULT 0,
+  position_source VARCHAR(24) NULL,
+  position_accuracy_m DECIMAL(8,2) NULL,
   UNIQUE KEY uq_network_site_code(site_id,node_code)
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS trail_reference_points (
@@ -76,6 +78,7 @@ CREATE TABLE IF NOT EXISTS test_sessions (
   design ENUM('A','B') NULL,
   tester_code VARCHAR(64) NULL,
   test_point VARCHAR(120) NULL,
+  test_site VARCHAR(120) NULL,
   started_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   ended_at DATETIME(3) NULL,
   KEY ix_test_session_active(site_id,ended_at,started_at)

@@ -208,7 +208,11 @@ function test_session_schema_available(PDO $pdo): bool {
     foreach(['uplink_packets','packet_receptions','downlink_commands','system_events'] as $table)if(!schema_column_exists($pdo,$table,'session_id'))return false;
     return true;
 }
-function active_test_session(PDO $pdo,string $siteId): ?array { $q=$pdo->prepare('SELECT id,site_id,label,phase,design,tester_code,test_point,started_at FROM test_sessions WHERE site_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1');$q->execute([$siteId]);$row=$q->fetch();return $row?:null; }
+function active_test_session(PDO $pdo,string $siteId): ?array { $testSite=schema_column_exists($pdo,'test_sessions','test_site')?'test_site':'NULL test_site';$q=$pdo->prepare("SELECT id,site_id,label,phase,design,tester_code,test_point,$testSite,started_at FROM test_sessions WHERE site_id=? AND ended_at IS NULL ORDER BY id DESC LIMIT 1");$q->execute([$siteId]);$row=$q->fetch();return $row?:null; }
+function sequence_restart_suspected(?int $previous,?int $current): bool {
+    // A 65535-to-0 rollover is expected; other drops of at least 1000 suggest a reboot.
+    return $previous!==null&&$current!==null&&$previous-$current>=1000&&!($previous>=65000&&$current<=100);
+}
 function phase_mode(PDO $pdo): string {
     $q=$pdo->prepare("SELECT setting_value FROM app_settings WHERE setting_key='phase_mode'");$q->execute();$mode=(string)($q->fetchColumn()?:'PHASE1');
     return in_array($mode,['PHASE1','PHASE2','PHASE3'],true)?$mode:'PHASE1';

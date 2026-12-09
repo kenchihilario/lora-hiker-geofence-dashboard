@@ -196,7 +196,7 @@ Each row should show the packet sequence number and enough metadata to trace it.
 - Base Camp Node identity.
 - Checkpoint Node identity.
 - Radio configuration summary (read-only in the initial website).
-- Link-loss timeout (default 15 seconds; make configurable only if the team approves changing the proposal's fixed test setting).
+- Link-loss timeout (25 seconds, held in the named application configuration value HIKER_LINK_LOST_TIMEOUT_SECONDS).
 - Offline map tile source/path and availability.
 - Demo/Simulation Mode toggle, visually unmistakable and separate from real hardware mode.
 - Application version and database connection status.
@@ -246,8 +246,8 @@ Keep raw measurements available for export. Do not invent computed results where
 
 ### 5.2 Link-loss detection
 
-- The proposal sets the dashboard link-loss timeout to **15 seconds**.
-- If no valid uplink is received for a Hiker Node within 15 seconds:
+- The dashboard link-loss timeout is **25 seconds** (HIKER_LINK_LOST_TIMEOUT_SECONDS).
+- If no valid uplink is received for a Hiker Node within 25 seconds:
   - Mark its link as `LINK LOST`.
   - Keep its marker at the last received coordinate.
   - Display the last report timestamp, elapsed time, and last-heard-by node.
@@ -302,7 +302,7 @@ Treat these as the proposal's initial test configuration, not universal producti
 | Transmit power | 14 dBm |
 | GPS report interval | 5 seconds |
 | Random send jitter | Up to 0.5 seconds |
-| Dashboard link-loss timeout | 15 seconds |
+| Dashboard link-loss timeout | 25 seconds |
 | Hiker phone link-lost warning | 3 consecutive uplinks without reply |
 | Hiker downlink receive window | 2 seconds |
 | Checkpoint relay random delay | Up to 0.2 seconds |
@@ -648,7 +648,7 @@ The initial website is ready for hardware integration when:
 - [ ] Duplicate packets from direct and relay paths are represented as one logical uplink with both reception records retained.
 - [ ] An outside coordinate creates an off-trail event and a targeted downlink command for the correct Hiker Node.
 - [ ] An inside coordinate creates an acknowledgement command.
-- [ ] Link loss is detected after the configured 15-second timeout while retaining the last known position and timestamp.
+- [ ] Link loss is detected after the configured 25-second timeout while retaining the last known position and timestamp.
 - [ ] Emergency flags create an emergency event.
 - [ ] Storm turn-back commands can be queued for one hiker or all configured hikers and have traceable status.
 - [ ] Logs can be filtered and exported to CSV.
