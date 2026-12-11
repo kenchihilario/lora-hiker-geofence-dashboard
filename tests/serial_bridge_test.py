@@ -115,6 +115,18 @@ def test_parser_and_contract() -> None:
     rejects(lambda: parse_uplink_line("U,H1,nope,14,121,7,7,84,00001,DIRECT\n"), "rejects nonnumeric sequence")
     rejects(lambda: parse_uplink_line("U,H1,1,14,121,7,7,84,00001,CHECKPOINT_RELAY\n"),
             "rejects relay without checkpoint metadata")
+    rejects(lambda: parse_uplink_line("U,H1,1,14,121,7,7,84,00001,DIRECT,,,,,,\n"),
+            "rejects too many fields")
+    rejects(lambda: parse_uplink_line("U,,1,14,121,7,7,84,00001,DIRECT\n"), "rejects empty node id")
+    for index, label in ((3, "latitude"), (4, "longitude"), (5, "accuracy"),
+                         (6, "satellites"), (7, "battery")):
+        fields = ["U", "H1", "1", "14", "121", "7", "7", "84", "00001", "DIRECT"]
+        fields[index] = "not-a-number"
+        rejects(lambda fields=fields: parse_uplink_line(",".join(fields)), f"rejects nonnumeric {label}")
+    for index, value, label in ((3, "90.1", "latitude"), (4, "180.1", "longitude")):
+        fields = ["U", "H1", "1", "14", "121", "7", "7", "84", "00001", "DIRECT"]
+        fields[index] = value
+        rejects(lambda fields=fields: parse_uplink_line(",".join(fields)), f"rejects out-of-range {label}")
 
     assert direct is not None
     payload = build_ingest_payload(direct, "BASE7")
@@ -148,6 +160,11 @@ def test_parser_and_contract() -> None:
     _process_line("U,H1,bad\n", NoRequestConnection(), "/api", "BASE", "test-token", lambda _line: None, malformed_log)
     check(malformed_log.getvalue().startswith("rejected line: U line must contain"),
           "still rejects malformed lines beginning with U,")
+    non_ascii_log = io.StringIO()
+    _process_line(b"U,H1,1,14.8,121.0,7.5,7,84,00001,DIRECT,\xff\n", NoRequestConnection(),
+                  "/api", "BASE", "test-token", lambda _line: None, non_ascii_log)
+    check(non_ascii_log.getvalue() == "rejected line: input is not ASCII\n",
+          "rejects non-ASCII bytes through line processing")
 
 
 def test_fake_generator() -> None:
@@ -260,6 +277,31 @@ def test_serial_overlong_line_is_discarded_and_reader_continues() -> None:
     connection.close()
     check(actual == expected and log.getvalue().count("discarded overlong serial line") == 1,
           "over-cap line is logged once and discarded while the next complete line is yielded")
+
+
+def test_serial_complete_over_cap_read_is_discarded() -> None:
+    expected = b"U,H1,27,14.8,121.0,7.5,7,84,00001,DIRECT\n"
+
+    class FakeSerial:
+        def __init__(self) -> None:
+            self.reads = iter((b"x" * (bridge_module.SERIAL_PENDING_MAX_BYTES + 1) + b"\n", expected))
+
+        def readline(self) -> bytes:
+            return next(self.reads)
+
+        def close(self) -> None:
+            pass
+
+    fake = FakeSerial()
+    log = io.StringIO()
+    with patch.dict(sys.modules, {"serial": SimpleNamespace(Serial=lambda **_kwargs: fake)}):
+        lines, connection = _serial_lines("COM-test", 115200, log=log)
+        reader = iter(lines)
+        actual = next(reader)
+        reader.close()
+    connection.close()
+    check(actual == expected and log.getvalue().count("discarded overlong serial line") == 1,
+          "complete over-cap read is discarded once and the next complete line is yielded")
 
 
 class _FakeStatusReporter:
@@ -1323,6 +1365,7 @@ def main() -> int:
     test_serial_partial_line_is_discarded_on_drop()
     test_serial_line_split_across_reads_is_joined()
     test_serial_overlong_line_is_discarded_and_reader_continues()
+    test_serial_complete_over_cap_read_is_discarded()
     test_serial_reconnect_after_drop()
     test_serial_reconnect_backoff_and_instant_drop()
     test_ctrl_c_closes_serial_handle()
