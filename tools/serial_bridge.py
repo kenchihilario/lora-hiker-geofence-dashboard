@@ -33,6 +33,7 @@ OPTIONAL_LINE_FIELDS = (
 )
 BRIDGE_CONFIG_PATH = Path(__file__).resolve().parents[1] / "data" / "bridge.json"
 PORT_PATTERN = re.compile(r"(?:[Cc][Oo][Mm][0-9]+|/dev/tty[^\s]+)")
+SERIAL_PENDING_MAX_BYTES = 1024
 
 
 def validate_port(port: object) -> str:
@@ -292,6 +293,44 @@ def _http_error_text(data: Mapping[str, object] | None, raw: str, token: str) ->
     return _safe_message(raw[:300] or "empty response", token)
 
 
+class Http400LogLimiter:
+    """Suppress repeated HTTP 400 logs for the same node and sequence."""
+
+    def __init__(
+        self,
+        window_seconds: float = 60.0,
+        max_entries: int = 1024,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if window_seconds <= 0 or max_entries <= 0:
+            raise ValueError("HTTP 400 log limits must be positive")
+        self.window_seconds = window_seconds
+        self.max_entries = max_entries
+        self.clock = clock
+        self.last_logged: dict[tuple[str, int], float] = {}
+
+    def should_log(self, node_id: str, sequence: int) -> bool:
+        now = self.clock()
+        stale = [key for key, timestamp in self.last_logged.items()
+                 if now - timestamp >= self.window_seconds]
+        for key in stale:
+            del self.last_logged[key]
+
+        key = (node_id, sequence)
+        previous = self.last_logged.get(key)
+        if previous is not None and now - previous < self.window_seconds:
+            return False
+
+        if len(self.last_logged) >= self.max_entries:
+            oldest = min(self.last_logged, key=self.last_logged.get)
+            del self.last_logged[oldest]
+        self.last_logged[key] = now
+        return True
+
+
+DEFAULT_HTTP_400_LOG_LIMITER = Http400LogLimiter()
+
+
 def base_status_from_line(line: str) -> str | None:
     """Map known base-station diagnostic comments to a radio state."""
     message = line.strip().upper()
@@ -414,7 +453,8 @@ def _process_line(
     token: str,
     write_downlink: Callable[[str], None],
     log: TextIO,
-) -> None:
+    http_400_limiter: Http400LogLimiter | None = None,
+) -> bool:
     line_started = time.perf_counter()
     if isinstance(raw_line, bytes):
         try:
@@ -424,24 +464,24 @@ def _process_line(
                 print("ignored non-U line", file=log, flush=True)
             else:
                 print("rejected line: input is not ASCII", file=log, flush=True)
-            return
+            return False
     else:
         line = raw_line
 
     content = line.rstrip("\r\n")
     if not content.strip() or content.lstrip().startswith("#"):
-        return
+        return False
     if not content.startswith("U,"):
         print("ignored non-U line", file=log, flush=True)
-        return
+        return False
 
     try:
         uplink = parse_uplink_line(line)
     except ValueError as exc:
         print(f"rejected line: {_safe_message(exc, token)}", file=log, flush=True)
-        return
+        return False
     if uplink is None:
-        return
+        return False
 
     node_id = str(uplink["node_id"])
     sequence = int(uplink["sequence_number"])
@@ -455,8 +495,14 @@ def _process_line(
         connection.close()
         extra = f" error={_safe_message(exc, token)}"
         print(f"node={node_id} seq={sequence} HTTP={ingest_status} D-line-ms={d_line_ms}{extra}", file=log, flush=True)
-        return
+        return True
 
+    if ingest_status == 400:
+        limiter = http_400_limiter or DEFAULT_HTTP_400_LOG_LIMITER
+        if limiter.should_log(node_id, sequence):
+            body = _safe_message(raw, token)[:300] or "<empty response>"
+            print(f"node={node_id} seq={sequence} HTTP=400 body={body}", file=log, flush=True)
+        return True
     if not 200 <= ingest_status < 300:
         extra = f" error={_http_error_text(data, raw, token)}"
     elif data is None:
@@ -493,9 +539,15 @@ def _process_line(
             d_line_ms = "n/a (duplicate; no command)"
 
     print(f"node={node_id} seq={sequence} HTTP={ingest_status} D-line-ms={d_line_ms}{extra}", file=log, flush=True)
+    return True
 
 
-def _serial_lines(port: str, baud: int, on_idle: Callable[[], None] | None = None) -> tuple[Iterable[bytes], object]:
+def _serial_lines(
+    port: str,
+    baud: int,
+    on_idle: Callable[[], None] | None = None,
+    log: TextIO | None = None,
+) -> tuple[Iterable[bytes], object]:
     # The firmware owner must confirm this default baud rate before hardware use.
     try:
         import serial  # type: ignore[import-not-found]  # loaded only for --port
@@ -504,14 +556,150 @@ def _serial_lines(port: str, baud: int, on_idle: Callable[[], None] | None = Non
     connection = serial.Serial(port=port, baudrate=baud, timeout=1)
 
     def lines() -> Iterable[bytes]:
+        pending = bytearray()
+        discarding_overlong_line = False
+
+        def log_overlong_line() -> None:
+            print(
+                f"discarded overlong serial line (>{SERIAL_PENDING_MAX_BYTES} bytes)",
+                file=log if log is not None else sys.stderr,
+                flush=True,
+            )
+
         while True:
-            line = connection.readline()
-            if line:
-                yield line
+            try:
+                chunk = connection.readline()
+            except OSError:
+                if pending:
+                    print(
+                        f"discarded incomplete serial line on disconnect ({len(pending)} bytes)",
+                        file=log if log is not None else sys.stderr,
+                        flush=True,
+                    )
+                    pending.clear()
+                raise
+            if chunk:
+                if discarding_overlong_line:
+                    newline = chunk.find(b"\n")
+                    if newline < 0:
+                        continue
+                    chunk = chunk[newline + 1:]
+                    discarding_overlong_line = False
+                    if not chunk:
+                        continue
+                while chunk:
+                    newline = chunk.find(b"\n")
+                    if newline < 0:
+                        if len(pending) + len(chunk) > SERIAL_PENDING_MAX_BYTES:
+                            log_overlong_line()
+                            pending.clear()
+                            discarding_overlong_line = True
+                        else:
+                            pending.extend(chunk)
+                        break
+
+                    end = newline + 1
+                    if len(pending) + end > SERIAL_PENDING_MAX_BYTES:
+                        log_overlong_line()
+                        pending.clear()
+                    else:
+                        pending.extend(chunk[:end])
+                        yield bytes(pending)
+                        pending.clear()
+                    chunk = chunk[end:]
             elif on_idle is not None:
                 on_idle()
 
     return lines(), connection
+
+
+def _wait_for_reconnect(
+    delay_seconds: int,
+    status_reporter: BridgeStatusReporter,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    remaining = float(delay_seconds)
+    while remaining > 0:
+        interval = min(1.0, remaining)
+        sleep(interval)
+        remaining -= interval
+        status_reporter.tick()
+
+
+def _run_serial_with_reconnect(
+    port: str,
+    baud: int,
+    lines: Iterable[bytes],
+    initial_handle: object,
+    handle_state: dict[str, object | None],
+    process_line: Callable[[bytes], bool],
+    status_reporter: BridgeStatusReporter,
+    log: TextIO,
+    open_reader: Callable[..., tuple[Iterable[bytes], object]] = _serial_lines,
+    wait_for_retry: Callable[[int, BridgeStatusReporter], None] | None = None,
+) -> None:
+    """Keep one serial reader active, reopening after runtime drops only."""
+    retry_delay = 1
+    waiting_for_valid_line = False
+    reconnect_attempt = 0
+    active_lines = lines
+    active_handle: object | None = initial_handle
+    handle_state["handle"] = active_handle
+    wait = wait_for_retry or _wait_for_reconnect
+
+    while True:
+        try:
+            for raw_line in active_lines:
+                if process_line(raw_line) and waiting_for_valid_line:
+                    waiting_for_valid_line = False
+                    retry_delay = 1
+            raise OSError("serial reader ended")
+        except KeyboardInterrupt:
+            raise
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(
+                f"serial port dropped ({type(exc).__name__}): {_safe_message(exc, '')}",
+                file=log,
+                flush=True,
+            )
+        finally:
+            if active_handle is not None:
+                try:
+                    active_handle.close()  # type: ignore[attr-defined]
+                except OSError as exc:
+                    print(f"serial close failed: {_safe_message(exc, '')}", file=log, flush=True)
+                active_handle = None
+                handle_state["handle"] = None
+
+        if waiting_for_valid_line:
+            retry_delay = min(retry_delay * 2, 10)
+
+        while True:
+            wait(retry_delay, status_reporter)
+            reconnect_attempt += 1
+            try:
+                active_lines, active_handle = open_reader(
+                    port, baud, on_idle=status_reporter.tick, log=log
+                )
+            except (RuntimeError, OSError, ValueError) as exc:
+                retry_delay = min(retry_delay * 2, 10)
+                print(
+                    f"serial reconnect attempt {reconnect_attempt} failed; "
+                    f"next attempt in {retry_delay}s: {_safe_message(exc, '')}",
+                    file=log,
+                    flush=True,
+                )
+                continue
+
+            handle_state["handle"] = active_handle
+            print(
+                f"serial reconnect attempt {reconnect_attempt} opened {port}; "
+                "waiting for first valid line",
+                file=log,
+                flush=True,
+            )
+            waiting_for_valid_line = True
+            break
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -566,6 +754,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     serial_handle = None
+    serial_handle_state: dict[str, object | None] = {"handle": None}
     status_reporter = BridgeStatusReporter(
         lambda component, state, details: _post_component_status(
             host, port, api_prefix, token, component, state, details, sys.stderr
@@ -582,40 +771,78 @@ def main(argv: list[str] | None = None) -> int:
         else:
             try:
                 assert port_value is not None and baud_value is not None
-                serial_lines, serial_handle = _serial_lines(port_value, baud_value, on_idle=status_reporter.tick)
+                serial_lines, serial_handle = _serial_lines(
+                    port_value, baud_value, on_idle=status_reporter.tick, log=sys.stderr
+                )
             except (RuntimeError, OSError, ValueError) as exc:
                 print(f"serial bridge refused: {_safe_message(exc, token)}", file=sys.stderr)
                 return 2
             lines = serial_lines
+            serial_handle_state["handle"] = serial_handle
 
             def write_downlink(text: str) -> None:
-                serial_handle.write(text.encode("ascii"))
-                serial_handle.flush()
+                current_handle = serial_handle_state["handle"]
+                if current_handle is None:
+                    raise OSError("serial port is disconnected")
+                current_handle.write(text.encode("ascii"))  # type: ignore[attr-defined]
+                current_handle.flush()  # type: ignore[attr-defined]
 
         connection = http.client.HTTPConnection(host, port, timeout=1.5)
+        http_400_limiter = Http400LogLimiter()
         try:
             print("serial bridge ready (local HTTP only)", file=sys.stderr, flush=True)
             status_reporter.start()
-            for raw_line in lines:
+
+            def process_input_line(raw_line: str | bytes) -> bool:
                 if isinstance(raw_line, bytes):
                     if not raw_line.endswith(b"\n") and raw_line.strip() and not raw_line.lstrip().startswith(b"#"):
                         print("rejected line: missing newline terminator", file=sys.stderr, flush=True)
-                        continue
+                        return False
                 elif not raw_line.endswith("\n") and raw_line.strip() and not raw_line.lstrip().startswith("#"):
                     print("rejected line: missing newline terminator", file=sys.stderr, flush=True)
-                    continue
-                _process_line(raw_line, connection, api_prefix, args.base_id, token, write_downlink, sys.stderr)
+                    return False
+                valid_uplink = _process_line(
+                    raw_line,
+                    connection,
+                    api_prefix,
+                    args.base_id,
+                    token,
+                    write_downlink,
+                    sys.stderr,
+                    http_400_limiter,
+                )
                 if raw_line.strip():
                     status_reporter.observe_line(raw_line)
                 status_reporter.tick()
+                return valid_uplink
+
+            if args.stdin:
+                for raw_line in lines:
+                    process_input_line(raw_line)
+            else:
+                assert port_value is not None and baud_value is not None
+                _run_serial_with_reconnect(
+                    port_value,
+                    baud_value,
+                    lines,
+                    serial_handle,
+                    serial_handle_state,
+                    process_input_line,
+                    status_reporter,
+                    sys.stderr,
+                )
         except KeyboardInterrupt:
             print("serial bridge stopped", file=sys.stderr, flush=True)
         finally:
             status_reporter.stop()
             connection.close()
+    except KeyboardInterrupt:
+        print("serial bridge stopped", file=sys.stderr, flush=True)
+        return 0
     finally:
-        if serial_handle is not None:
-            serial_handle.close()
+        current_handle = serial_handle_state["handle"]
+        if current_handle is not None:
+            current_handle.close()  # type: ignore[attr-defined]
     return 0
 
 

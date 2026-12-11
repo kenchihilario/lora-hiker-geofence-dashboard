@@ -182,6 +182,323 @@ def test_serial_timeout_keeps_reader_alive() -> None:
           "serial reader skips an empty timeout read and yields the next U line")
 
 
+def test_serial_partial_line_is_discarded_on_drop() -> None:
+    class FakeSerial:
+        def __init__(self) -> None:
+            self.reads = iter((b"U,H1,22,14.8,121.0,7.5,7,84,00001",))
+
+        def readline(self) -> bytes:
+            try:
+                return next(self.reads)
+            except StopIteration as exc:
+                raise OSError("USB disconnected") from exc
+
+    fake = FakeSerial()
+    serial_module = SimpleNamespace(Serial=lambda **_kwargs: fake)
+    log = io.StringIO()
+    with patch.dict(sys.modules, {"serial": serial_module}):
+        lines, connection = _serial_lines("COM-test", 115200, log=log)
+        try:
+            next(iter(lines))
+        except OSError:
+            pass
+    connection.close = lambda: None
+    check(log.getvalue().count("discarded incomplete serial line on disconnect") == 1,
+          "partial serial line is discarded and logged once on drop")
+
+
+def test_serial_line_split_across_reads_is_joined() -> None:
+    expected = b"U,H1,25,14.8,121.0,7.5,7,84,00001,DIRECT\n"
+
+    class FakeSerial:
+        def __init__(self) -> None:
+            self.reads = iter((expected[:-1], expected[-1:]))
+            self.calls = 0
+
+        def readline(self) -> bytes:
+            self.calls += 1
+            return next(self.reads)
+
+        def close(self) -> None:
+            pass
+
+    fake = FakeSerial()
+    with patch.dict(sys.modules, {"serial": SimpleNamespace(Serial=lambda **_kwargs: fake)}):
+        lines, connection = _serial_lines("COM-test", 115200, log=io.StringIO())
+        reader = iter(lines)
+        actual = next(reader)
+        reader.close()
+    connection.close()
+    check(actual == expected and fake.calls == 2,
+          "line split across two serial reads is joined and yielded once")
+
+
+def test_serial_overlong_line_is_discarded_and_reader_continues() -> None:
+    expected = b"U,H1,26,14.8,121.0,7.5,7,84,00001,DIRECT\n"
+
+    class FakeSerial:
+        def __init__(self) -> None:
+            self.reads = iter((
+                b"x" * (bridge_module.SERIAL_PENDING_MAX_BYTES + 1),
+                b"discarded remainder\n",
+                expected,
+            ))
+
+        def readline(self) -> bytes:
+            return next(self.reads)
+
+        def close(self) -> None:
+            pass
+
+    fake = FakeSerial()
+    log = io.StringIO()
+    with patch.dict(sys.modules, {"serial": SimpleNamespace(Serial=lambda **_kwargs: fake)}):
+        lines, connection = _serial_lines("COM-test", 115200, log=log)
+        reader = iter(lines)
+        actual = next(reader)
+        reader.close()
+    connection.close()
+    check(actual == expected and log.getvalue().count("discarded overlong serial line") == 1,
+          "over-cap line is logged once and discarded while the next complete line is yielded")
+
+
+class _FakeStatusReporter:
+    def __init__(self) -> None:
+        self.ticks = 0
+
+    def tick(self) -> None:
+        self.ticks += 1
+
+
+class _FakeSerialHandle:
+    def __init__(self) -> None:
+        self.close_count = 0
+
+    def close(self) -> None:
+        self.close_count += 1
+
+
+def _raises_serial_drop():
+    raise OSError("USB disconnected")
+    yield b""  # pragma: no cover - makes this a generator
+
+
+def _line_then_interrupt(line: bytes):
+    yield line
+    raise KeyboardInterrupt()
+
+
+def test_serial_reconnect_after_drop() -> None:
+    first_line = b"U,H1,22,14.8,121.0,7.5,7,84,00001,DIRECT\n"
+    second_line = b"U,H1,23,14.8,121.0,7.5,7,84,00001,DIRECT\n"
+    first_handle = _FakeSerialHandle()
+    second_handle = _FakeSerialHandle()
+    state: dict[str, object | None] = {"handle": first_handle}
+    processed: list[bytes] = []
+    delays: list[int] = []
+    log = io.StringIO()
+
+    def open_reader(_port: str, _baud: int, **_kwargs: object):
+        check(first_handle.close_count == 1, "old serial handle closes before reconnect open")
+        return _line_then_interrupt(second_line), second_handle
+
+    def wait(delay: int, _reporter: object) -> None:
+        delays.append(delay)
+
+    try:
+        bridge_module._run_serial_with_reconnect(
+            "COM7", 115200, iter((first_line,)), first_handle, state,
+            lambda line: (processed.append(line) or True), _FakeStatusReporter(), log,
+            open_reader=open_reader, wait_for_retry=wait,
+        )
+    except KeyboardInterrupt:
+        pass
+    check(processed == [first_line, second_line] and delays == [1],
+          "complete line before drop and line after successful reconnect are processed")
+    check(first_handle.close_count == 1 and second_handle.close_count == 1 and state["handle"] is None,
+          "each serial handle closes once across reconnect and Ctrl+C")
+    check("serial reconnect attempt 1 opened COM7" in log.getvalue(),
+          "successful reconnect attempt is logged")
+    check("serial port dropped (OSError):" in log.getvalue(),
+          "serial drop log includes the exception class")
+
+
+def test_serial_reconnect_backoff_and_instant_drop() -> None:
+    initial_handle = _FakeSerialHandle()
+    state: dict[str, object | None] = {"handle": initial_handle}
+    delays: list[int] = []
+    attempts: list[int] = []
+    log = io.StringIO()
+
+    def open_fails(_port: str, _baud: int, **_kwargs: object):
+        attempts.append(1)
+        raise OSError("port not present")
+
+    def stop_after_backoff(delay: int, _reporter: object) -> None:
+        delays.append(delay)
+        if len(delays) > 5:
+            raise KeyboardInterrupt()
+
+    try:
+        bridge_module._run_serial_with_reconnect(
+            "COM7", 115200, _raises_serial_drop(), initial_handle, state,
+            lambda _line: False, _FakeStatusReporter(), log,
+            open_reader=open_fails, wait_for_retry=stop_after_backoff,
+        )
+    except KeyboardInterrupt:
+        pass
+    check(delays == [1, 2, 4, 8, 10, 10] and len(attempts) == 5,
+          "repeated opens back off exponentially and cap at 10 seconds")
+    check(log.getvalue().count("serial reconnect attempt ") == 5,
+          "one reconnect result line is logged per open attempt")
+
+    initial_handle = _FakeSerialHandle()
+    handles = [initial_handle, _FakeSerialHandle(), _FakeSerialHandle()]
+    state = {"handle": initial_handle}
+    delays = []
+    opened = [0]
+
+    def open_instant_drop(_port: str, _baud: int, **_kwargs: object):
+        opened[0] += 1
+        handle = handles[opened[0]]
+        if opened[0] == 1:
+            return _raises_serial_drop(), handle
+        return _line_then_interrupt(b"U,H1,24,14.8,121.0,7.5,7,84,00001,DIRECT\n"), handle
+
+    try:
+        bridge_module._run_serial_with_reconnect(
+            "COM7", 115200, _raises_serial_drop(), initial_handle, state,
+            lambda _line: True, _FakeStatusReporter(), io.StringIO(),
+            open_reader=open_instant_drop,
+            wait_for_retry=lambda delay, _reporter: delays.append(delay),
+        )
+    except KeyboardInterrupt:
+        pass
+    check(delays == [1, 2], "instant-drop reconnect does not reset backoff on open")
+    check(all(handle.close_count == 1 for handle in handles) and state["handle"] is None,
+          "instant-drop sessions close each handle before another retry")
+
+
+def test_ctrl_c_closes_serial_handle() -> None:
+    handle = _FakeSerialHandle()
+    state: dict[str, object | None] = {"handle": handle}
+    delays: list[int] = []
+    try:
+        bridge_module._run_serial_with_reconnect(
+            "COM7", 115200, _raises_keyboard_interrupt(), handle, state,
+            lambda _line: False, _FakeStatusReporter(), io.StringIO(),
+            wait_for_retry=lambda delay, _reporter: delays.append(delay),
+        )
+    except KeyboardInterrupt:
+        pass
+    check(handle.close_count == 1 and state["handle"] is None and not delays,
+          "Ctrl+C exits immediately and closes the current serial handle once")
+
+
+def _raises_keyboard_interrupt():
+    raise KeyboardInterrupt()
+    yield b""  # pragma: no cover - makes this a generator
+
+
+def test_first_serial_open_failure_does_not_reconnect() -> None:
+    stderr = io.StringIO()
+    with patch.dict(os.environ, {"TRAILWATCH_BRIDGE_TOKEN": "test-token"}), \
+         patch.object(bridge_module, "load_bridge_config", return_value={}), \
+         patch.object(bridge_module, "_serial_lines", side_effect=OSError("bad COM port")) as open_mock, \
+         contextlib.redirect_stderr(stderr):
+        result = bridge_module.main([
+            "--port", "COM7", "--baud", "115200", "--base-url", "http://127.0.0.1:8000/api"
+        ])
+    check(result == 2 and open_mock.call_count == 1 and "serial bridge refused" in stderr.getvalue(),
+          "first serial open failure preserves the existing exit instead of retrying")
+
+
+def test_main_ctrl_c_during_backoff_runs_cleanup_once() -> None:
+    class FakeHttpConnection:
+        def __init__(self) -> None:
+            self.close_count = 0
+
+        def close(self) -> None:
+            self.close_count += 1
+
+    serial_handle = _FakeSerialHandle()
+    http_connection = FakeHttpConnection()
+    status_posts: list[tuple[str, str]] = []
+
+    def open_initial(_port: str, _baud: int, **_kwargs: object):
+        return _raises_serial_drop(), serial_handle
+
+    with patch.dict(os.environ, {"TRAILWATCH_BRIDGE_TOKEN": "test-token"}), \
+         patch.object(bridge_module, "load_bridge_config", return_value={}), \
+         patch.object(bridge_module, "_serial_lines", side_effect=open_initial), \
+         patch.object(bridge_module, "_wait_for_reconnect", side_effect=KeyboardInterrupt), \
+         patch.object(bridge_module.http.client, "HTTPConnection", return_value=http_connection), \
+         patch.object(bridge_module, "_post_component_status",
+                      side_effect=lambda _host, _port, _prefix, _token, component, state, *_args: status_posts.append((component, state))), \
+         contextlib.redirect_stderr(io.StringIO()):
+        result = bridge_module.main([
+            "--port", "COM7", "--baud", "115200", "--base-url", "http://127.0.0.1:8000/api"
+        ])
+    check(result == 0 and serial_handle.close_count == 1 and http_connection.close_count == 1,
+          "Ctrl+C during reconnect backoff closes serial and HTTP handles once")
+    check(status_posts == [("SERIAL_BRIDGE", "ONLINE"), ("SERIAL_BRIDGE", "OFFLINE")],
+          "Ctrl+C during backoff runs bridge status cleanup once")
+
+
+def test_http_400_logs_are_rate_limited_and_do_not_downlink() -> None:
+    body = json.dumps({"error": "bad payload test-token " + "x" * 360})
+
+    class FakeResponse:
+        status = 400
+
+        def read(self) -> bytes:
+            return body.encode("utf-8")
+
+    class FakeConnection:
+        def __init__(self) -> None:
+            self.requests = 0
+
+        def request(self, *_args: object, **_kwargs: object) -> None:
+            self.requests += 1
+
+        def getresponse(self) -> FakeResponse:
+            return FakeResponse()
+
+        def close(self) -> None:
+            pass
+
+    connection = FakeConnection()
+    log = io.StringIO()
+    downlinks: list[str] = []
+    limiter = bridge_module.Http400LogLimiter()
+    lines = (
+        "U,H1,30,14.8,121.0,7.5,7,84,00001,DIRECT\n",
+        "U,H1,30,14.8,121.0,7.5,7,84,00001,DIRECT\n",
+        "U,H1,31,14.8,121.0,7.5,7,84,00001,DIRECT\n",
+    )
+    for line in lines:
+        _process_line(line, connection, "/api", "BASE", "test-token", downlinks.append, log, limiter)
+    logged = log.getvalue().splitlines()
+    check(len(logged) == 2 and "node=H1 seq=30 HTTP=400" in logged[0]
+          and "node=H1 seq=31 HTTP=400" in logged[1],
+          "HTTP 400 logs once per node/sequence and separately logs a second key")
+    check(all(len(line.split("body=", 1)[1]) <= 300 for line in logged)
+          and "test-token" not in log.getvalue() and "[redacted]" in log.getvalue(),
+          "HTTP 400 body is redacted then truncated to 300 characters, including JSON errors")
+    check(connection.requests == 3 and not downlinks,
+          "HTTP 400 is not retried and never writes a downlink")
+
+    now = [0.0]
+    bounded = bridge_module.Http400LogLimiter(max_entries=2, clock=lambda: now[0])
+    bounded.should_log("H1", 1)
+    bounded.should_log("H1", 2)
+    bounded.should_log("H1", 3)
+    now[0] = 61.0
+    allowed_after_expiry = bounded.should_log("H1", 1)
+    check(len(bounded.last_logged) == 1 and allowed_after_expiry,
+          "HTTP 400 limiter prunes stale keys and caps retained entries")
+
+
 def test_base_status_reporting() -> None:
     cases = {
         "# BASE ready": "ONLINE",
@@ -1003,6 +1320,15 @@ def main() -> int:
     test_parser_and_contract()
     test_fake_generator()
     test_serial_timeout_keeps_reader_alive()
+    test_serial_partial_line_is_discarded_on_drop()
+    test_serial_line_split_across_reads_is_joined()
+    test_serial_overlong_line_is_discarded_and_reader_continues()
+    test_serial_reconnect_after_drop()
+    test_serial_reconnect_backoff_and_instant_drop()
+    test_ctrl_c_closes_serial_handle()
+    test_first_serial_open_failure_does_not_reconnect()
+    test_main_ctrl_c_during_backoff_runs_cleanup_once()
+    test_http_400_logs_are_rate_limited_and_do_not_downlink()
     test_base_status_reporting()
     test_status_post_is_isolated_and_redacts_token()
     test_bridge_config_and_port_listing()
