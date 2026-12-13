@@ -87,7 +87,7 @@
   const formPayload=form=>{const data=formData(form);for(const key of ['is_verified','is_enabled']){const control=form.elements.namedItem(key);if(control)data[key]=control.checked;}return data;};
   const fillForm=(form,data)=>{form.reset();for(const [key,value] of Object.entries(data)){const control=form.elements.namedItem(key);if(!control)continue;if(control.type==='checkbox')control.checked=!!Number(value);else control.value=value??'';}};
   const showRegistryError=(id,error)=>{q(id).textContent=`Could not load registry: ${error.message}`;};
-  const loadRegistry=async()=>{try{const [h,n,z]=await Promise.all([request('hikers?include_disabled=1'),request('network-nodes'),request('safe-zone')]);registry={hikers:h.hikers||[],nodes:n.network_nodes||[],references:z.reference_points||[]};q('#hiker-registry').innerHTML=registry.hikers.map(x=>`<div class="registry-row"><span><strong>${esc(x.node_id)} · ${esc(x.display_name)}</strong><small>${x.is_enabled?'ACTIVE':'ARCHIVED'} · ${esc(x.phone_model||'Phone model unset')}</small></span><button type="button" data-edit-hiker="${esc(x.node_id)}">Edit</button></div>`).join('')||'<p>No hikers registered.</p>';q('#network-node-list').innerHTML=registry.nodes.map((x,i)=>`<div class="registry-row"><span><strong>${esc(x.display_name)} · ${esc(x.node_code)}</strong><small>${esc(x.node_type)} · ${x.latitude==null?'coordinates unset':`${esc(x.latitude)}, ${esc(x.longitude)}`} · ${x.is_verified?'VERIFIED':'UNSURVEYED'} · ${x.position_source==='LAPTOP_BROWSER'?`Laptop browser${x.position_accuracy_m==null?'':` ±${esc(x.position_accuracy_m)} m`}${Number(x.position_accuracy_m)>50?' · accuracy worse than 50 m':''}`:x.position_source==='MANUAL'?'Manual entry':'Position source not recorded'}${x.is_enabled?'':' · ARCHIVED'}</small></span><button type="button" data-edit-node="${i}">Edit</button></div>`).join('');q('#reference-point-list').innerHTML=registry.references.map((x,i)=>`<div class="registry-row"><span><strong>${esc(x.label)} · ${esc(x.code)}</strong><small>${esc(x.point_type)} · ${x.latitude==null?'coordinates unset':`${esc(x.latitude)}, ${esc(x.longitude)}`} · ${x.is_verified?'VERIFIED':'UNSURVEYED'}${x.is_enabled?'':' · ARCHIVED'}</small></span><button type="button" data-edit-reference="${i}">Edit</button></div>`).join('')||'<p>No reference markers configured.</p>'; }catch(e){showRegistryError('#hiker-registry',e);showRegistryError('#network-node-list',e);showRegistryError('#reference-point-list',e);}};
+  const loadRegistry=async()=>{try{const [h,n,z]=await Promise.all([request('hikers?include_disabled=1'),request('network-nodes'),request('safe-zone')]);registry={hikers:h.hikers||[],nodes:n.network_nodes||[],references:z.reference_points||[]};q('#hiker-registry').innerHTML=registry.hikers.map(x=>`<div class="registry-row"><span><strong>${esc(x.node_id)} · ${esc(x.display_name)}</strong><small>${x.is_enabled?'ACTIVE':'ARCHIVED'} · ${esc(x.phone_model||'Phone model unset')}</small></span><button type="button" data-edit-hiker="${esc(x.node_id)}">Edit</button><button type="button" data-delete-hiker="${esc(x.node_id)}">Delete</button></div>`).join('')||'<p>No hikers registered.</p>';q('#network-node-list').innerHTML=registry.nodes.map((x,i)=>`<div class="registry-row"><span><strong>${esc(x.display_name)} · ${esc(x.node_code)}</strong><small>${esc(x.node_type)} · ${x.latitude==null?'coordinates unset':`${esc(x.latitude)}, ${esc(x.longitude)}`} · ${x.is_verified?'VERIFIED':'UNSURVEYED'} · ${x.position_source==='LAPTOP_BROWSER'?`Laptop browser${x.position_accuracy_m==null?'':` ±${esc(x.position_accuracy_m)} m`}${Number(x.position_accuracy_m)>50?' · accuracy worse than 50 m':''}`:x.position_source==='MANUAL'?'Manual entry':'Position source not recorded'}${x.is_enabled?'':' · ARCHIVED'}</small></span><button type="button" data-edit-node="${i}">Edit</button></div>`).join('');q('#reference-point-list').innerHTML=registry.references.map((x,i)=>`<div class="registry-row"><span><strong>${esc(x.label)} · ${esc(x.code)}</strong><small>${esc(x.point_type)} · ${x.latitude==null?'coordinates unset':`${esc(x.latitude)}, ${esc(x.longitude)}`} · ${x.is_verified?'VERIFIED':'UNSURVEYED'}${x.is_enabled?'':' · ARCHIVED'}</small></span><button type="button" data-edit-reference="${i}">Edit</button></div>`).join('')||'<p>No reference markers configured.</p>'; }catch(e){showRegistryError('#hiker-registry',e);showRegistryError('#network-node-list',e);showRegistryError('#reference-point-list',e);}};
   const hikerForm=q('#hiker-form'),nodeForm=q('#network-node-form'),referenceForm=q('#reference-point-form');
   const baseLocationTools=q('#base-location-tools'),computerLocationButton=q('#use-computer-location'),computerLocationStatus=q('#computer-location-status'),nodePositionSource=nodeForm?.elements.position_source,nodePositionAccuracy=nodeForm?.elements.position_accuracy_m;
   const syncBaseLocationVisibility=()=>baseLocationTools?.toggleAttribute('hidden',!['BASE_CAMP','CHECKPOINT'].includes(nodeForm?.elements.node_type?.value));
@@ -141,4 +141,29 @@
       finally{phaseSelect.disabled=false;}
     });
   }catch(error){q('#phase-mode-description').textContent=`Phase setting unavailable: ${error.message}`;}
+
+  // ---- Delete test logs / delete hiker node ----
+  (()=>{
+    const scope=q('#delete-logs-scope'),btn=q('#delete-logs-button'),statusEl=q('#delete-logs-status');
+    const loadScopes=async()=>{if(!scope)return;try{const d=await request('test-sessions');const list=d.sessions||d.test_sessions||[];scope.innerHTML='<option value="">All test logs for this site</option>'+list.map(x=>`<option value="${esc(x.id)}">Session ${esc(x.id)} · ${esc(x.label||'')}${x.ended_at?'':' (active)'}</option>`).join('');}catch(e){/* session list is optional */}};
+    loadScopes();
+    btn?.addEventListener('click',async()=>{
+      const confirmation=q('#delete-logs-confirmation').value;
+      if(confirmation!=='DELETE LOGS'){alert('Type DELETE LOGS exactly before continuing.');return;}
+      if(!confirm('A backup is saved first. Then the selected test logs are permanently deleted from this database. Continue?'))return;
+      try{
+        const r=await request('settings/delete-logs',{method:'POST',body:JSON.stringify({confirmation,session_id:scope.value||null,remove_sessions:q('#delete-logs-sessions').checked})});
+        const d=r.deleted||{};statusEl.textContent=`Deleted ${d.uplink_packets??0} packets, ${d.downlink_commands??0} commands, ${d.system_events??0} events. Backup: ${r.backup}`;
+        q('#delete-logs-confirmation').value='';loadScopes();
+      }catch(e){statusEl.textContent=`Could not delete logs: ${e.message}`;}
+    });
+    document.addEventListener('click',async e=>{
+      const b=e.target.closest('[data-delete-hiker]');if(!b)return;
+      const node=b.dataset.deleteHiker;
+      const typed=prompt(`This deletes hiker node ${node} and ALL of its packets, commands and events (all sites). A backup is saved first.\n\nType DELETE ${node} to confirm:`);
+      if(typed!==`DELETE ${node}`){if(typed!==null)alert('Not deleted: the confirmation text did not match.');return;}
+      try{const r=await request(`hikers/${encodeURIComponent(node)}`,{method:'DELETE',body:JSON.stringify({confirmation:typed})});alert(`Deleted ${node}. Backup: ${r.backup}`);location.reload();}
+      catch(err){alert(`Could not delete hiker: ${err.message}`);}
+    });
+  })();
 })();

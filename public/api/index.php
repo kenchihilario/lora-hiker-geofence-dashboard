@@ -180,6 +180,7 @@ try {
    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
    respond(['ok'=>true,'action'=>$action,'session_id'=>$sessionId,'node_id'=>$nodeId,'sequence_from'=>$sequenceFrom,'sequence_to'=>$sequenceTo,'packet_count'=>count($packets),'annotation_count'=>$affected]);
  }
+ if($method==='GET'&&$path==='/test-sessions'){$site=selected_site($pdo);if(!test_session_schema_available($pdo))respond(['sessions'=>[]]);$q=$pdo->prepare('SELECT id,label,phase,started_at,ended_at FROM test_sessions WHERE site_id=? ORDER BY id DESC LIMIT 200');$q->execute([$site]);respond(['sessions'=>$q->fetchAll()]);}
  if($method==='GET'&&$path==='/test-sessions/active'){$site=selected_site($pdo);$available=test_session_schema_available($pdo);respond(['active_session'=>$available?active_test_session($pdo,$site):null,'site_id'=>$site,'site_name'=>site_config()[$site]['display_name']??$site,'session_schema_available'=>$available]);}
  if($method==='POST'&&$path==='/test-sessions/start'){
    if(!test_session_schema_available($pdo))respond(['error'=>'Starting a test session requires migration 010; session tracking is not available in this database.'],503);
@@ -225,6 +226,19 @@ try {
    $cmd=[PHP_BINARY,__DIR__.'/../../tools/backup_db.php','--profile=demo'];$pipes=[];$proc=proc_open($cmd,[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,dirname(__DIR__,2));if(!is_resource($proc))throw new RuntimeException('Could not start the required demo database backup');fclose($pipes[0]);$out=stream_get_contents($pipes[1]);fclose($pipes[1]);$err=stream_get_contents($pipes[2]);fclose($pipes[2]);if(proc_close($proc)!==0)throw new RuntimeException('Required demo backup failed; no rows were cleared');
    $result=clear_demo_data($pdo);
    respond(['ok'=>true,'backup'=>trim($out)]+$result);
+ }
+ if($path==='/settings/delete-logs'&&$method==='POST'){
+   $v=body();if(($v['confirmation']??'')!=='DELETE LOGS')respond(['error'=>'type DELETE LOGS to confirm'],400);
+   $sid=$v['session_id']??null;if($sid===''||$sid===null)$sid=null;else{$sid=filter_var($sid,FILTER_VALIDATE_INT);if($sid===false||$sid<1)throw new InvalidArgumentException('session_id must be a positive integer');}
+   $removeSessions=($v['remove_sessions']??true)!==false;
+   $backup=run_required_backup(active_mode()==='LIVE'?'live':'demo');
+   respond(['ok'=>true,'backup'=>$backup]+delete_test_logs($pdo,selected_site($pdo),$sid,$removeSessions));
+ }
+ if($method==='DELETE'&&preg_match('#^/hikers/([A-Za-z0-9_-]+)$#',$path,$m)){
+   $v=body();if(($v['confirmation']??'')!=='DELETE '.$m[1])respond(['error'=>'type DELETE '.$m[1].' to confirm'],400);
+   $chk=$pdo->prepare('SELECT COUNT(*) FROM hiker_nodes WHERE node_id=?');$chk->execute([$m[1]]);if(!(int)$chk->fetchColumn())respond(['error'=>'hiker not found'],404);
+   $backup=run_required_backup(active_mode()==='LIVE'?'live':'demo');
+   respond(['ok'=>true,'backup'=>$backup]+delete_hiker_node($pdo,$m[1]));
  }
  if($method==='GET'&&$path==='/sites'){$sites=site_config();foreach($sites as $id=>&$site){$stored=null;if(schema_table_exists($pdo,'site_locations')){$q=$pdo->prepare('SELECT latitude,longitude,is_verified FROM site_locations WHERE site_id=?');$q->execute([$id]);$stored=$q->fetch();}if($stored){$site['center']=$stored['latitude']===null?null:['latitude'=>(float)$stored['latitude'],'longitude'=>(float)$stored['longitude']];$site['center_verified']=(bool)$stored['is_verified'];$site['center_unsurveyed']=!(bool)$stored['is_verified'];$site['center_source']='database';}else{$site['center_verified']=false;$site['center_unsurveyed']=true;$site['center_source']='config default';}}unset($site);respond(['sites'=>array_values($sites),'selected_site'=>selected_site($pdo)]);}
  if($method==='PUT'&&$path==='/sites/location'){if(!registry_schema_ready($pdo))respond(['error'=>'Apply database migration 007 before editing the site registry'],503);$v=body();$site=selected_site($pdo);[$lat,$lon]=registry_location($v);$verified=registry_boolean($v,'is_verified',false);if($verified&&$lat===null)throw new InvalidArgumentException('a site without coordinates cannot be marked verified');$pdo->beginTransaction();try{$q=$pdo->prepare('INSERT INTO site_locations(site_id,latitude,longitude,is_verified) VALUES(?,?,?,?) ON DUPLICATE KEY UPDATE latitude=VALUES(latitude),longitude=VALUES(longitude),is_verified=VALUES(is_verified)');$q->execute([$site,$lat,$lon,$verified]);$flags=site_record_flags($site);$q=$pdo->prepare("INSERT INTO operator_actions(action_type,details_json,is_demo,is_rehearsal,site_id) VALUES('SITE_LOCATION_UPDATED',?,?,?,?)");$q->execute([json_value(['site_id'=>$site,'latitude'=>$lat,'longitude'=>$lon,'is_verified'=>(bool)$verified]),$flags['is_demo'],$flags['is_rehearsal'],$site]);$pdo->commit();respond(['ok'=>true,'site_id'=>$site,'center'=>$lat===null?null:['latitude'=>$lat,'longitude'=>$lon],'center_unsurveyed'=>!$verified]);}catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}}

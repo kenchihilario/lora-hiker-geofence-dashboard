@@ -11,3 +11,4 @@ config.php
 /backups/
 /data/operator.json
 __pycache__/
+config.php.bak-*

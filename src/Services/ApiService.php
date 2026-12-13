@@ -197,6 +197,70 @@ function clear_demo_data(PDO $pdo): array {
     }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
     return ['legacy_rows_kept'=>array_sum($legacyRowsKept),'legacy_rows_kept_detail'=>$legacyRowsKept];
 }
+function run_required_backup(string $profile): string {
+    $cmd=[PHP_BINARY,__DIR__.'/../../tools/backup_db.php','--profile='.$profile];$pipes=[];
+    $proc=proc_open($cmd,[0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes,dirname(__DIR__,2));
+    if(!is_resource($proc))throw new RuntimeException('Could not start the required database backup');
+    fclose($pipes[0]);$out=stream_get_contents($pipes[1]);fclose($pipes[1]);stream_get_contents($pipes[2]);fclose($pipes[2]);
+    if(proc_close($proc)!==0)throw new RuntimeException('Required backup failed; nothing was deleted');
+    return trim($out);
+}
+// Deletes test logs for ONE site (optionally ONE session). Keeps hiker nodes, Base Camp/Checkpoint nodes,
+// safe zones and reference markers. The currently active session is never removed so uplinks keep working.
+function delete_test_logs(PDO $pdo,string $siteId,?int $sessionId=null,bool $removeSessions=true): array {
+    $sessionSchema=test_session_schema_available($pdo);
+    if($sessionId!==null){
+        if(!$sessionSchema)throw new InvalidArgumentException('test sessions are not available in this database');
+        $q=$pdo->prepare('SELECT id FROM test_sessions WHERE id=? AND site_id=?');$q->execute([$sessionId,$siteId]);
+        if(!$q->fetchColumn())throw new InvalidArgumentException('test session not found for selected site');
+    }
+    $scope=$sessionId!==null?' AND session_id=?':'';$args=$sessionId!==null?[$siteId,$sessionId]:[$siteId];
+    $counts=[];
+    $pdo->beginTransaction();
+    try{
+        $run=function(string $label,string $sql,array $params)use($pdo,&$counts){$q=$pdo->prepare($sql);$q->execute($params);$counts[$label]=$q->rowCount();};
+        $run('system_events',"DELETE FROM system_events WHERE site_id=?$scope",$args);
+        $run('downlink_commands',"DELETE FROM downlink_commands WHERE site_id=?$scope",$args);
+        // packet_receptions and packet_annotations are removed by ON DELETE CASCADE.
+        $run('uplink_packets',"DELETE FROM uplink_packets WHERE site_id=?$scope",$args);
+        if($sessionId===null)$run('storm_turnback_campaigns','DELETE FROM storm_turnback_campaigns WHERE site_id=?',[$siteId]);
+        if($sessionSchema){
+            $ids=$pdo->prepare('SELECT id FROM test_sessions WHERE site_id=?'.($sessionId!==null?' AND id=?':''));$ids->execute($sessionId!==null?[$siteId,$sessionId]:[$siteId]);
+            $sessionIds=array_map('intval',$ids->fetchAll(PDO::FETCH_COLUMN));
+            if($sessionIds){
+                $in=implode(',',array_fill(0,count($sessionIds),'?'));
+                foreach(['crossings','marker_checks','position_error_checks'] as $table)if(schema_table_exists($pdo,$table))$run($table,"DELETE FROM $table WHERE session_id IN ($in)",$sessionIds);
+                if($removeSessions)$run('test_sessions',"DELETE FROM test_sessions WHERE id IN ($in) AND ended_at IS NOT NULL",$sessionIds);
+            }
+        }
+        $flags=site_record_flags($siteId);
+        $a=$pdo->prepare("INSERT INTO operator_actions(action_type,details_json,operator_id,is_demo,is_rehearsal,site_id) VALUES('TEST_LOGS_DELETED',?,'local operator',?,?,?)");
+        $a->execute([json_value(['site_id'=>$siteId,'session_id'=>$sessionId,'removed_sessions'=>$removeSessions,'counts'=>$counts]),$flags['is_demo'],$flags['is_rehearsal'],$siteId]);
+        $pdo->commit();
+    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+    return ['site_id'=>$siteId,'session_id'=>$sessionId,'deleted'=>$counts];
+}
+// Removes a hiker node and every row that belongs to it (all sites). Use for typo / old test node names.
+function delete_hiker_node(PDO $pdo,string $nodeId): array {
+    $q=$pdo->prepare('SELECT id FROM hiker_nodes WHERE node_id=?');$q->execute([$nodeId]);$id=(int)$q->fetchColumn();
+    if(!$id)throw new InvalidArgumentException('hiker not found');
+    $counts=[];
+    $pdo->beginTransaction();
+    try{
+        $run=function(string $label,string $sql,array $params)use($pdo,&$counts){$q=$pdo->prepare($sql);$q->execute($params);$counts[$label]=$q->rowCount();};
+        $run('system_events','DELETE FROM system_events WHERE hiker_node_id=?',[$id]);
+        $run('downlink_commands','DELETE FROM downlink_commands WHERE hiker_node_id=?',[$id]);
+        $run('uplink_packets','DELETE FROM uplink_packets WHERE hiker_node_id=?',[$id]);
+        $run('storm_turnback_campaigns','DELETE FROM storm_turnback_campaigns WHERE hiker_node_id=?',[$id]);
+        foreach(['crossings','marker_checks','position_error_checks'] as $table)if(schema_table_exists($pdo,$table))$run($table,"DELETE FROM $table WHERE node_id=?",[$nodeId]);
+        $run('hiker_nodes','DELETE FROM hiker_nodes WHERE id=?',[$id]);
+        $site=selected_site($pdo);$flags=site_record_flags($site);
+        $a=$pdo->prepare("INSERT INTO operator_actions(action_type,details_json,operator_id,is_demo,is_rehearsal,site_id) VALUES('HIKER_DELETED',?,'local operator',?,?,?)");
+        $a->execute([json_value(['node_id'=>$nodeId,'counts'=>$counts]),$flags['is_demo'],$flags['is_rehearsal'],$site]);
+        $pdo->commit();
+    }catch(Throwable $e){if($pdo->inTransaction())$pdo->rollBack();throw $e;}
+    return ['node_id'=>$nodeId,'deleted'=>$counts];
+}
 function site_config(): array { return require __DIR__ . '/../../config/sites.php'; }
 function selected_site(PDO $pdo): string {
     $q=$pdo->prepare("SELECT setting_value FROM app_settings WHERE setting_key='selected_site'");$q->execute();$site=(string)($q->fetchColumn()?:'pup');
