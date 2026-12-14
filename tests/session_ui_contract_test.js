@@ -79,4 +79,30 @@ check(!locationClick.includes('is_verified') && !locationClick.includes('request
   && !locationClick.includes('Save node') && settings.indexOf('getCurrentPosition')===locationClickStart+locationClick.indexOf('getCurrentPosition'),
   'computer location does not verify, save, or run outside the button click');
 
+const picker = fs.readFileSync('public/assets/js/node-map-picker.js', 'utf8');
+const geometry = fs.readFileSync('public/assets/js/safe-zone-geometry.js', 'utf8');
+const geometryApi = require('../public/assets/js/safe-zone-geometry.js');
+check((markup.match(/id="node-map-picker"/g)||[]).length===1
+  && markup.includes('id="pin-node-on-map"')
+  && ['node-map-svg','node-map-backdrop','node-map-safe-zone','node-map-references','node-map-other-node','node-map-use','node-map-clear','node-map-cancel'].every(id=>markup.includes(`id="${id}"`)),
+  'Settings has one Base Camp/Checkpoint map picker with map overlays and staged actions');
+check(picker.includes('TrailwatchMapBackdrop?.readBackdrop') && picker.includes('TrailGeometry.frame')
+  && picker.includes('frame.toLL(local)') && picker.includes('position_source.value=\'MAP_PIN\'')
+  && picker.includes('form.elements.is_verified.checked=false') && geometry.includes('return {frame,bufferTrack,'),
+  'node map picker reuses offline map and safe-zone geometry and keeps pins unsurveyed');
+const nodeMapFrame=geometryApi.frame([{latitude:14.6,longitude:121}]);
+const roundTrip=nodeMapFrame.toLL(nodeMapFrame.toXY({latitude:14.6001,longitude:121.0001}));
+check(Math.abs(roundTrip.latitude-14.6001)<1e-10&&Math.abs(roundTrip.longitude-121.0001)<1e-10,
+  'exported map frame converts a screen-local point back to the expected latitude and longitude');
+check(picker.includes("site.map_backdrop===null||site.map_backdrop==='")
+  && !picker.includes("site.id==='phase1_bench'")
+  && picker.includes('const all=[...corners,...rings.flat(),...refs,...(finitePoint(site.center)?[site.center]:[])]')
+  && picker.includes('latText!==\'\'&&lonText!==\'\'')
+  && picker.includes("picker.hidden=true") && picker.includes('form.elements.latitude.value=\'\''),
+  'picker fits the selected map and overlays, ignores blank coordinates, and stages clear/cancel/use actions');
+check(settings.includes("const preselectSessionPhase=()=>{const phaseBySite={phase1_bench:'PHASE1',pup:'PHASE2',pup_itech:'PHASE3',la_mesa_eco_park:'PHASE4'}")
+  && /showSite\(\);\r?\n\s*preselectSessionPhase\(\);/.test(settings) && settings.includes('showSite();preselectSessionPhase();')
+  && markup.includes('Phase 3 · PUP campus walk · SIM removed'),
+  'selected or changed site preselects its matching session phase and displays PUP campus walk');
+
 console.log('PASS session UI state, error, and safety copy contract');

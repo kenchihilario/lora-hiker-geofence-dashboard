@@ -84,7 +84,7 @@ function showGpxPreview(meta,closed,cleaning=gpxCleaningReport){const ground=$('
 async function load(){
   const [sites,sz]=await Promise.all([request('sites'),request('safe-zone')]);
   siteId=sites.selected_site;site=sites.sites.find(s=>s.id===siteId);
-  await loadBackdrop(siteId);
+  await loadBackdrop(site.map_backdrop===null?null:(site.map_backdrop||siteId));
   siteSelect.innerHTML=sites.sites.map(s=>`<option value="${esc(s.id)}" ${s.id===siteId?'selected':''}>${esc(s.display_name)}${s.is_rehearsal?' · UNSCORED REHEARSAL':''}</option>`).join('');
   zone=sz.safe_zone;
   baseCamp=(sz.network_nodes||[]).find(n=>n.node_type==='BASE_CAMP'&&n.latitude!=null&&n.longitude!=null)||null;

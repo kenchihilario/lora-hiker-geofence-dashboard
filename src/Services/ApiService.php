@@ -262,6 +262,11 @@ function delete_hiker_node(PDO $pdo,string $nodeId): array {
     return ['node_id'=>$nodeId,'deleted'=>$counts];
 }
 function site_config(): array { return require __DIR__ . '/../../config/sites.php'; }
+function site_config_for_dropdown(array $sites,string $selectedSite,array $sessionSiteIds=[]): array {
+    $sessionSites=array_fill_keys(array_map('strval',$sessionSiteIds),true);
+    foreach($sites as $id=>$site)if(!empty($site['archived'])&&(string)$id!==$selectedSite&&!isset($sessionSites[(string)$id]))unset($sites[$id]);
+    return $sites;
+}
 function selected_site(PDO $pdo): string {
     $q=$pdo->prepare("SELECT setting_value FROM app_settings WHERE setting_key='selected_site'");$q->execute();$site=(string)($q->fetchColumn()?:'pup');
     return isset(site_config()[$site])?$site:'pup';

@@ -56,6 +56,36 @@ def default_bbox(root: Path) -> tuple[float, float, float, float]:
     return lat_min - pad_lat, lon_min - pad_lon, lat_max + pad_lat, lon_max + pad_lon
 
 
+def gpx_bbox(path: Path, pad_m: float = 150.0) -> tuple[float, float, float, float]:
+    if not math.isfinite(pad_m) or pad_m < 0:
+        raise ValueError("GPX padding must be a finite non-negative number of meters")
+    try:
+        tree = ET.parse(path)
+    except (ET.ParseError, OSError) as error:
+        raise ValueError(f"could not read GPX track: {error}") from error
+    points: list[tuple[float, float]] = []
+    for point in tree.findall(".//{*}trkpt"):
+        try:
+            lat, lon = float(point.attrib["lat"]), float(point.attrib["lon"])
+        except (KeyError, ValueError):
+            continue
+        if math.isfinite(lat) and math.isfinite(lon) and -90 <= lat <= 90 and -180 <= lon <= 180:
+            points.append((lat, lon))
+    if not points:
+        raise ValueError("GPX track contains no valid track points")
+    lat_min, lat_max = min(p[0] for p in points), max(p[0] for p in points)
+    lon_min, lon_max = min(p[1] for p in points), max(p[1] for p in points)
+    mid_lat = math.radians((lat_min + lat_max) / 2)
+    cos_lat = math.cos(mid_lat)
+    if cos_lat <= 0:
+        raise ValueError("GPX longitude padding is undefined at this latitude")
+    pad_lat = pad_m / 111_320
+    pad_lon = pad_m / (111_320 * cos_lat)
+    bbox = (lat_min - pad_lat, lon_min - pad_lon, lat_max + pad_lat, lon_max + pad_lon)
+    validate_bbox(bbox)
+    return bbox
+
+
 def bbox_size_m(bbox: tuple[float, float, float, float]) -> tuple[float, float]:
     south, west, north, east = bbox
     mid_lat = math.radians((south + north) / 2)
@@ -328,14 +358,22 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--site-id", default="pup")
     parser.add_argument("--bbox", nargs=4, type=float, metavar=("SOUTH", "WEST", "NORTH", "EAST"))
+    parser.add_argument("--gpx", type=Path, help="compute the extract bounds from this GPX track")
+    parser.add_argument("--pad-m", type=float, default=150.0, help="padding around --gpx bounds in meters (default: 150)")
     parser.add_argument("--input", type=Path, help="manual .osm or .geojson export; skips the Overpass request")
     parser.add_argument("--out", type=Path, default=Path("public/assets/maps"))
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z0-9_-]+", args.site_id):
         parser.error("site id may contain lowercase letters, digits, underscore, and hyphen only")
+    if args.gpx and args.bbox:
+        parser.error("--gpx and --bbox cannot be used together")
     try:
-        bbox = tuple(args.bbox) if args.bbox else default_bbox(root)
-        validate_bbox(bbox)
+        if args.gpx:
+            gpx_path = args.gpx if args.gpx.is_absolute() else root / args.gpx
+            bbox = gpx_bbox(gpx_path, args.pad_m)
+        else:
+            bbox = tuple(args.bbox) if args.bbox else default_bbox(root)
+            validate_bbox(bbox)
     except ValueError as error:
         parser.error(str(error))
     print(f"Extract bbox south,west,north,east: {','.join(f'{v:.8f}' for v in bbox)}")

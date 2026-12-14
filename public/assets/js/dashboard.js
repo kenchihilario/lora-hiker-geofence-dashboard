@@ -108,7 +108,7 @@
       const packetRows=$('#packet-log-rows'); if(packetRows) packetRows.innerHTML=(packetLog.packets||[]).map(packetReceptionHtml).join('')||'<tr><td colspan="10" class="empty">No packet receptions recorded.</td></tr>';
       const phaseLabel=$('#dashboard-phase-mode'); if(phaseLabel){const mode=phase.phase_mode||'PHASE1';phaseLabel.textContent=`${mode==='PHASE2'?'Phase 2':mode.replace('PHASE','Phase ')} active`;phaseLabel.dataset.phaseMode=mode;}
       const noZone=$('#no-safe-zone');if(noZone)noZone.hidden=!!z.safe_zone;
-      const selectedSiteId=z.selected_site||z.site?.id||null;await loadMapBackdrop(selectedSiteId);
+      const selectedSiteId=z.selected_site||z.site?.id||null,backdropId=z.site?.map_backdrop===null?null:(z.site?.map_backdrop||selectedSiteId);await loadMapBackdrop(backdropId);
       drawZone(z.safe_zone, hikers, z.network_nodes || [], z.reference_points || [],z.site,selectedSiteId);
       renderConnections(st);
       const demo = st.active_mode==='DEMO';

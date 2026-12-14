@@ -208,5 +208,5 @@ function validateRings(rings){
   }
   return '';
 }
-return {bufferTrack,bufferTrackRings,simplifyTrack,trackLengthMeters,pointInRings,ringInteriorPoint,loopGuardState,validateRings,needsLoopCleaning,cleanLoopTrack};
+return {frame,bufferTrack,bufferTrackRings,simplifyTrack,trackLengthMeters,pointInRings,ringInteriorPoint,loopGuardState,validateRings,needsLoopCleaning,cleanLoopTrack};
 });
